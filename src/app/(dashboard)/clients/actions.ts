@@ -1,0 +1,114 @@
+"use server"
+
+import { revalidatePath } from "next/cache"
+import { createClient } from "@/lib/supabase/server"
+import { getCurrentUser } from "@/lib/supabase/user"
+import { clienteSchema, normalizeCliente } from "@/lib/validators/client"
+import type { Cliente } from "@/types/database"
+
+export type ActionResult = {
+  ok: boolean
+  message?: string
+  fieldErrors?: Record<string, string[]>
+}
+
+function formDataToObject(fd: FormData): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of fd.entries()) {
+    if (typeof value === "string") out[key] = value
+  }
+  return out
+}
+
+function fieldErrorsFromZod(error: unknown): Record<string, string[]> {
+  if (error && typeof error === "object" && "flatten" in error) {
+    return (error as { flatten: () => { fieldErrors: Record<string, string[]> } })
+      .flatten()
+      .fieldErrors
+  }
+  return {}
+}
+
+export async function listClientes(): Promise<Cliente[]> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("clientes")
+    .select("*")
+    .order("nombre", { ascending: true })
+  if (error) {
+    console.error("listClientes:", error)
+    return []
+  }
+  return (data ?? []) as Cliente[]
+}
+
+export async function createClienteAction(
+  formData: FormData
+): Promise<ActionResult> {
+  const user = await getCurrentUser()
+  if (!user) return { ok: false, message: "No autenticado." }
+
+  const parsed = clienteSchema.safeParse(formDataToObject(formData))
+  if (!parsed.success) {
+    return { ok: false, fieldErrors: fieldErrorsFromZod(parsed.error) }
+  }
+
+  const supabase = await createClient()
+  const { error } = await supabase.from("clientes").insert({
+    ...normalizeCliente(parsed.data),
+    user_id: user.id,
+  })
+
+  if (error) {
+    return { ok: false, message: error.message }
+  }
+
+  revalidatePath("/clients")
+  return { ok: true, message: "Cliente creado." }
+}
+
+export async function updateClienteAction(
+  id: string,
+  formData: FormData
+): Promise<ActionResult> {
+  const user = await getCurrentUser()
+  if (!user) return { ok: false, message: "No autenticado." }
+
+  const parsed = clienteSchema.safeParse(formDataToObject(formData))
+  if (!parsed.success) {
+    return { ok: false, fieldErrors: fieldErrorsFromZod(parsed.error) }
+  }
+
+  const supabase = await createClient()
+  const { error } = await supabase
+    .from("clientes")
+    .update(normalizeCliente(parsed.data))
+    .eq("id", id)
+    .eq("user_id", user.id)
+
+  if (error) {
+    return { ok: false, message: error.message }
+  }
+
+  revalidatePath("/clients")
+  return { ok: true, message: "Cliente actualizado." }
+}
+
+export async function deleteClienteAction(id: string): Promise<ActionResult> {
+  const user = await getCurrentUser()
+  if (!user) return { ok: false, message: "No autenticado." }
+
+  const supabase = await createClient()
+  const { error } = await supabase
+    .from("clientes")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", user.id)
+
+  if (error) {
+    return { ok: false, message: error.message }
+  }
+
+  revalidatePath("/clients")
+  return { ok: true, message: "Cliente eliminado." }
+}
