@@ -7,7 +7,7 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
-API_KEY = "REDACTED-STITCH-KEY"
+API_KEY = "REDACTED-NEW"
 PROJECT_ID = "7916782601498887425"
 MCP_URL = "https://stitch.googleapis.com/mcp"
 
