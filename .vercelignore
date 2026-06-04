@@ -1,0 +1,29 @@
+# ============================================================================
+# UstaFlow — Vercel ignore
+# ============================================================================
+# Archivos/carpetas que Vercel NO debe subir al build. Reduce el tamaño del
+# upload y evita exponer configs internas (API keys de Stitch, etc.).
+# ============================================================================
+
+# Duplicado local
+/ustaflow
+
+# Descarga de Stitch (referencia de diseño, no se necesita en runtime)
+.stitch-dump/
+
+# MCP servers + API keys de Stitch
+opencode.json
+
+# Documentación interna (no afecta al build)
+docs/
+PLAN_MAESTRO.md
+
+# Editor
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Logs
+*.log
+npm-debug.log*

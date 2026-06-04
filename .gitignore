@@ -39,3 +39,14 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# artefactos locales que NO deben subirse al repo
+/ustaflow             # carpeta duplicada accidental (legacy)
+.stitch-dump/         # descarga de los HTMLs/imágenes de Stitch (referencia de diseño)
+opencode.json         # config de MCP servers (incluye API key de Stitch)
+
+# editor
+.vscode/
+.idea/
+*.swp
+.DS_Store
