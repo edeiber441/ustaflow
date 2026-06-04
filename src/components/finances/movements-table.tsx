@@ -10,9 +10,8 @@ import {
   Plus,
   Search,
   Wallet,
-  Download,
+  Package,
 } from "lucide-react"
-import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -34,23 +33,15 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { MovementFormDialog } from "@/components/finances/movement-form-dialog"
-import { datedFilename, downloadCSV, toCSV, type CSVColumn } from "@/lib/csv"
 import { formatCOPDecimal } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import type { Movimiento } from "@/types/database"
+import type { Movimiento, Producto } from "@/types/database"
 
 interface MovementsTableProps {
   movimientos: Movimiento[]
+  productos: Producto[]
   onChanged?: () => void
 }
-
-const csvColumns: CSVColumn<Movimiento>[] = [
-  { key: "fecha", header: "Fecha" },
-  { key: "tipo", header: "Tipo" },
-  { key: "monto", header: "Monto" },
-  { key: "descripcion", header: "Descripción" },
-  { key: "created_at", header: "Creado" },
-]
 
 type FilterType = "todos" | "ingreso" | "gasto"
 
@@ -58,11 +49,21 @@ function formatDate(iso: string): string {
   return format(parseISO(iso), "EEE d MMM", { locale: es })
 }
 
-export function MovementsTable({ movimientos, onChanged }: MovementsTableProps) {
+export function MovementsTable({
+  movimientos,
+  productos,
+  onChanged,
+}: MovementsTableProps) {
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Movimiento | undefined>(undefined)
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState<FilterType>("todos")
+
+  const productosById = useMemo(() => {
+    const m = new Map<string, Producto>()
+    for (const p of productos) m.set(p.id, p)
+    return m
+  }, [productos])
 
   const filtered = useMemo(() => {
     let list = movimientos
@@ -78,16 +79,6 @@ export function MovementsTable({ movimientos, onChanged }: MovementsTableProps) 
     return list
   }, [movimientos, query, filter])
 
-  const handleExport = () => {
-    if (movimientos.length === 0) {
-      toast.info("No hay movimientos para exportar.")
-      return
-    }
-    const csv = toCSV(movimientos, csvColumns)
-    downloadCSV(datedFilename("finanzas"), csv)
-    toast.success(`${movimientos.length} movimiento(s) exportados.`)
-  }
-
   const openCreate = () => {
     setEditing(undefined)
     setOpen(true)
@@ -99,20 +90,20 @@ export function MovementsTable({ movimientos, onChanged }: MovementsTableProps) 
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative w-full sm:max-w-xs">
+          <div className="relative w-full sm:max-w-sm">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar descripción…"
+              placeholder="Buscar movimientos por descripción…"
               className="pl-9"
             />
           </div>
           <Select value={filter} onValueChange={(v) => setFilter(v as FilterType)}>
-            <SelectTrigger className="w-full sm:w-40">
+            <SelectTrigger className="w-full sm:w-48">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -122,35 +113,32 @@ export function MovementsTable({ movimientos, onChanged }: MovementsTableProps) 
             </SelectContent>
           </Select>
         </div>
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="outline" onClick={handleExport}>
-            <Download className="mr-2 h-4 w-4" />
-            Exportar CSV
-          </Button>
-          <Button type="button" onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" />
+        <div className="flex items-center gap-3">
+          <Button type="button" size="xl" onClick={openCreate}>
+            <Plus className="h-4 w-4" />
             Nuevo movimiento
           </Button>
         </div>
       </div>
 
-      <div className="rounded-lg border bg-card">
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Fecha</TableHead>
               <TableHead>Tipo</TableHead>
               <TableHead className="hidden sm:table-cell">Descripción</TableHead>
+              <TableHead className="hidden md:table-cell">Producto</TableHead>
               <TableHead className="text-right">Monto</TableHead>
               <TableHead className="w-16 text-right">Acciones</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filtered.length === 0 ? (
-              <TableEmpty colSpan={5}>
+              <TableEmpty colSpan={6}>
                 <div className="flex flex-col items-center gap-2 py-6 text-center">
                   <Wallet className="h-8 w-8 text-muted-foreground/60" />
-                  <p className="text-sm font-medium">
+                  <p className="text-sm font-medium text-foreground">
                     {movimientos.length === 0
                       ? "Sin movimientos en el mes"
                       : "Ningún movimiento coincide con tu filtro"}
@@ -176,6 +164,10 @@ export function MovementsTable({ movimientos, onChanged }: MovementsTableProps) 
             ) : (
               filtered.map((m) => {
                 const isIngreso = m.tipo === "ingreso"
+                const producto = m.producto_id
+                  ? productosById.get(m.producto_id)
+                  : null
+                const esAuto = (m.descripcion ?? "").startsWith("AUTO:")
                 return (
                   <TableRow key={m.id}>
                     <TableCell className="text-sm text-muted-foreground">
@@ -188,7 +180,7 @@ export function MovementsTable({ movimientos, onChanged }: MovementsTableProps) 
                           className="gap-1 border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                         >
                           <ArrowUpCircle className="h-3 w-3" />
-                          Ingreso
+                          {esAuto ? "Auto" : "Ingreso"}
                         </Badge>
                       ) : (
                         <Badge
@@ -202,6 +194,21 @@ export function MovementsTable({ movimientos, onChanged }: MovementsTableProps) 
                     </TableCell>
                     <TableCell className="hidden sm:table-cell max-w-md truncate text-muted-foreground">
                       {m.descripcion || "—"}
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell">
+                      {producto ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/50 px-2 py-0.5 text-xs">
+                          <Package className="h-3 w-3 text-muted-foreground" />
+                          {producto.nombre}
+                          {m.cantidad > 0 ? (
+                            <span className="font-mono tabular-nums text-muted-foreground">
+                              +{Number(m.cantidad)}
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
                     </TableCell>
                     <TableCell
                       className={cn(
@@ -218,10 +225,10 @@ export function MovementsTable({ movimientos, onChanged }: MovementsTableProps) 
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
-                        className="h-8 w-8"
+                        size="icon-sm"
                         aria-label="Editar movimiento"
                         onClick={() => openEdit(m)}
+                        className="opacity-0 transition-opacity group-hover/row:opacity-100"
                       >
                         <Pencil className="h-4 w-4" />
                       </Button>
@@ -232,12 +239,20 @@ export function MovementsTable({ movimientos, onChanged }: MovementsTableProps) 
             )}
           </TableBody>
         </Table>
+        {filtered.length > 0 ? (
+          <div className="flex items-center justify-between border-t border-border px-6 py-4 text-label-sm text-muted-foreground font-label-sm">
+            <span>
+              Mostrando {filtered.length} de {movimientos.length} movimientos
+            </span>
+          </div>
+        ) : null}
       </div>
 
       <MovementFormDialog
         open={open}
         onOpenChange={setOpen}
         movimiento={editing}
+        productos={productos}
         onSaved={onChanged}
       />
     </div>

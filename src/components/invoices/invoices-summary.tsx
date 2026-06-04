@@ -43,13 +43,13 @@ export function InvoicesSummary({ summary }: { summary: FacturasSummary }) {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
           <CardTitle className="text-sm font-medium text-muted-foreground">
-            Vencido
+            No pagado
           </CardTitle>
           <AlertOctagon className="h-4 w-4 text-rose-600" />
         </CardHeader>
         <CardContent>
           <p className="text-2xl font-semibold tabular-nums text-rose-600">
-            {formatCOP(summary.totalVencido)}
+            {formatCOP(summary.totalNoPagado)}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             Requieren seguimiento

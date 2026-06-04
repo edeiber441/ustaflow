@@ -1,5 +1,5 @@
-import { PageHeader } from "@/components/shared/page-header"
 import { AdminUsersTable } from "@/components/admin/admin-users-table"
+import { AdminLayout } from "@/components/admin/admin-layout"
 import { listUsersAction } from "@/app/(dashboard)/admin/actions"
 import { getCurrentUser } from "@/lib/supabase/user"
 
@@ -10,12 +10,12 @@ export default async function AdminUsuariosPage() {
   ])
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Clientes"
-        description="Crea, configura membresías y gestiona el acceso a la plataforma."
-      />
+    <AdminLayout
+      title="Usuarios"
+      description="Crea, configura membresías y gestiona el acceso a la plataforma."
+      activeTab="usuarios"
+    >
       <AdminUsersTable users={users} currentUserId={currentUser?.id ?? ""} />
-    </div>
+    </AdminLayout>
   )
 }

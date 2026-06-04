@@ -1,7 +1,15 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { Plus, Settings2, ShieldCheck, User as UserIcon, Users, Search } from "lucide-react"
+import {
+  Plus,
+  Settings2,
+  ShieldCheck,
+  User as UserIcon,
+  UserCog,
+  Users,
+  Search,
+} from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -19,6 +27,8 @@ import { CreateUserDialog } from "@/components/admin/create-user-dialog"
 import { ManageMembershipDialog } from "@/components/admin/manage-membership-dialog"
 import { DeleteUserDialog } from "@/components/admin/delete-user-dialog"
 import { BookingLinkDialog } from "@/components/admin/booking-link-dialog"
+import { EditUserDialog } from "@/components/admin/edit-user-dialog"
+import { ResetPasswordDialog } from "@/components/admin/reset-password-dialog"
 import { membershipStatus } from "@/lib/auth/membership"
 import type { AdminUser } from "@/app/(dashboard)/admin/actions"
 
@@ -157,10 +167,15 @@ export function AdminUsersTable({ users, currentUserId }: AdminUsersTableProps) 
                           <ShieldCheck className="h-3 w-3" />
                           Admin
                         </Badge>
+                      ) : u.role === "worker" ? (
+                        <Badge variant="outline" className="gap-1">
+                          <UserIcon className="h-3 w-3" />
+                          Worker
+                        </Badge>
                       ) : (
                         <Badge variant="secondary" className="gap-1">
-                          <UserIcon className="h-3 w-3" />
-                          Cliente
+                          <UserCog className="h-3 w-3" />
+                          Owner
                         </Badge>
                       )}
                     </TableCell>
@@ -181,6 +196,8 @@ export function AdminUsersTable({ users, currentUserId }: AdminUsersTableProps) 
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
                         <BookingLinkDialog user={u} />
+                        <EditUserDialog user={u} />
+                        <ResetPasswordDialog user={u} />
                         <Button
                           type="button"
                           variant="ghost"

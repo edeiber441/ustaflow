@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache"
 import { addMonths, endOfMonth, format, startOfMonth, subMonths } from "date-fns"
 import { es } from "date-fns/locale"
 import { createClient } from "@/lib/supabase/server"
-import { getCurrentUser } from "@/lib/supabase/user"
+import { requireOwner, requirePermission, requirePermissionForWrite } from "@/lib/auth/roles"
 import {
   movimientoSchema,
   normalizeMovimiento,
@@ -39,10 +39,14 @@ export async function listMovimientosAction(
   fromISO: string,
   toISO: string
 ): Promise<Movimiento[]> {
+  const session = await requirePermission("finances")
+  const tenantId = session.tenantId
+  if (!tenantId) return []
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("finanzas")
     .select("*")
+    .eq("tenant_id", tenantId)
     .gte("fecha", fromISO)
     .lt("fecha", toISO)
     .order("fecha", { ascending: false })
@@ -53,31 +57,51 @@ export async function listMovimientosAction(
   return (data ?? []) as Movimiento[]
 }
 
-/** Resumen: total ingresos, gastos y balance del rango. */
+/** Resumen: ingresos, gastos, balance, GANANCIA NETA (solo ingresos AUTO de facturas pagadas) */
 export async function getMonthSummaryAction(
   fromISO: string,
   toISO: string
-): Promise<{ ingresos: number; gastos: number; balance: number; count: number }> {
+): Promise<{
+  ingresos: number
+  gastos: number
+  balance: number
+  /** Ingresos generados automáticamente desde facturas pagadas (ganancia neta). */
+  gananciaNeta: number
+  count: number
+}> {
+  const session = await requirePermission("finances")
+  const tenantId = session.tenantId
+  if (!tenantId)
+    return { ingresos: 0, gastos: 0, balance: 0, gananciaNeta: 0, count: 0 }
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("finanzas")
-    .select("tipo, monto")
+    .select("tipo, monto, descripcion")
+    .eq("tenant_id", tenantId)
     .gte("fecha", fromISO)
     .lt("fecha", toISO)
   if (error) {
     console.error("getMonthSummaryAction:", error)
-    return { ingresos: 0, gastos: 0, balance: 0, count: 0 }
+    return { ingresos: 0, gastos: 0, balance: 0, gananciaNeta: 0, count: 0 }
   }
   let ingresos = 0
   let gastos = 0
+  let gananciaNeta = 0
   for (const r of data ?? []) {
-    if (r.tipo === "ingreso") ingresos += Number(r.monto)
-    else if (r.tipo === "gasto") gastos += Number(r.monto)
+    if (r.tipo === "ingreso") {
+      ingresos += Number(r.monto)
+      if ((r.descripcion ?? "").startsWith("AUTO:")) {
+        gananciaNeta += Number(r.monto)
+      }
+    } else if (r.tipo === "gasto") {
+      gastos += Number(r.monto)
+    }
   }
   return {
     ingresos,
     gastos,
     balance: ingresos - gastos,
+    gananciaNeta,
     count: (data ?? []).length,
   }
 }
@@ -85,8 +109,11 @@ export async function getMonthSummaryAction(
 export async function createMovimientoAction(
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  // Solo el Owner puede escribir en finanzas (los Workers NO).
+  const session = await requireOwner()
+  await requirePermissionForWrite("finances")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
 
   const parsed = movimientoSchema.safeParse(formDataToObject(formData))
   if (!parsed.success) {
@@ -97,7 +124,8 @@ export async function createMovimientoAction(
   const supabase = await createClient()
   const { error } = await supabase.from("finanzas").insert({
     ...data,
-    user_id: user.id,
+    tenant_id: tenantId,
+    user_id: session.userId,
   })
 
   if (error) {
@@ -105,15 +133,23 @@ export async function createMovimientoAction(
   }
 
   revalidatePath("/finances")
-  return { ok: true, message: "Movimiento creado." }
+  return {
+    ok: true,
+    message:
+      data.tipo === "gasto" && data.producto_id
+        ? "Gasto registrado y stock actualizado."
+        : "Movimiento creado.",
+  }
 }
 
 export async function updateMovimientoAction(
   id: string,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requireOwner()
+  await requirePermissionForWrite("finances")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
 
   const parsed = movimientoSchema.safeParse(formDataToObject(formData))
   if (!parsed.success) {
@@ -126,7 +162,7 @@ export async function updateMovimientoAction(
     .from("finanzas")
     .update(data)
     .eq("id", id)
-    .eq("user_id", user.id)
+    .eq("tenant_id", tenantId)
 
   if (error) {
     return { ok: false, message: error.message }
@@ -137,15 +173,17 @@ export async function updateMovimientoAction(
 }
 
 export async function deleteMovimientoAction(id: string): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requireOwner()
+  await requirePermissionForWrite("finances")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
 
   const supabase = await createClient()
   const { error } = await supabase
     .from("finanzas")
     .delete()
     .eq("id", id)
-    .eq("user_id", user.id)
+    .eq("tenant_id", tenantId)
 
   if (error) {
     return { ok: false, message: error.message }
@@ -175,8 +213,9 @@ export type MonthlyTrendPoint = {
 export async function getMonthlyTrendAction(
   months: number
 ): Promise<MonthlyTrendPoint[]> {
-  const user = await getCurrentUser()
-  if (!user) return []
+  const session = await requirePermission("finances")
+  const tenantId = session.tenantId
+  if (!tenantId) return []
   const safeMonths = Math.max(1, Math.min(months, 24))
 
   const now = new Date()
@@ -189,6 +228,7 @@ export async function getMonthlyTrendAction(
   const { data, error } = await supabase
     .from("finanzas")
     .select("tipo, monto, fecha")
+    .eq("tenant_id", tenantId)
     .gte("fecha", fromISO)
     .lt("fecha", toISO)
 

@@ -104,7 +104,7 @@ export function ClientFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
             {isEdit ? "Editar cliente" : "Nuevo cliente"}
@@ -130,7 +130,7 @@ export function ClientFormDialog({
                   <FormLabel>Nombre</FormLabel>
                   <FormControl>
                     <Input
-                      placeholder="Ej: María González"
+                      placeholder="Nombre completo"
                       autoComplete="off"
                       disabled={isPending}
                       {...field}
@@ -152,7 +152,7 @@ export function ClientFormDialog({
                     <FormControl>
                       <Input
                         type="email"
-                        placeholder="maria@correo.com"
+                        placeholder="email@ejemplo.com"
                         autoComplete="off"
                         disabled={isPending}
                         {...field}
@@ -173,7 +173,7 @@ export function ClientFormDialog({
                     <FormControl>
                       <Input
                         type="tel"
-                        placeholder="+34 600 000 000"
+                        placeholder="+00 000 000 000"
                         autoComplete="off"
                         disabled={isPending}
                         {...field}
@@ -194,7 +194,7 @@ export function ClientFormDialog({
                   <FormLabel>Notas</FormLabel>
                   <FormControl>
                     <Textarea
-                      placeholder="Preferencias, alergias, recordatorios…"
+                      placeholder="Notas, preferencias o recordatorios…"
                       rows={3}
                       disabled={isPending}
                       {...field}

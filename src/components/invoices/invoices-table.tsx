@@ -37,21 +37,15 @@ interface InvoicesTableProps {
 
 const ESTADO_FILTERS: { value: "todos" | EstadoFactura; label: string }[] = [
   { value: "todos", label: "Todos los estados" },
-  { value: "borrador", label: "Borrador" },
   { value: "emitida", label: "Emitida" },
   { value: "pagada", label: "Pagada" },
-  { value: "vencida", label: "Vencida" },
-  { value: "anulada", label: "Anulada" },
+  { value: "no_pagada", label: "No pagada" },
 ]
 
 const ESTADO_BADGE: Record<
   EstadoFactura,
   { label: string; className: string }
 > = {
-  borrador: {
-    label: "Borrador",
-    className: "border-muted-foreground/30 bg-muted text-muted-foreground",
-  },
   emitida: {
     label: "Emitida",
     className: "border-foreground/30 bg-foreground/10 text-foreground",
@@ -60,13 +54,9 @@ const ESTADO_BADGE: Record<
     label: "Pagada",
     className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
   },
-  vencida: {
-    label: "Vencida",
+  no_pagada: {
+    label: "No pagada",
     className: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-  },
-  anulada: {
-    label: "Anulada",
-    className: "border-muted-foreground/30 bg-muted text-muted-foreground line-through",
   },
 }
 
@@ -106,15 +96,15 @@ export function InvoicesTable({ facturas, clientes }: InvoicesTableProps) {
   }, [facturas, filter, query, clientesMap])
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative w-full sm:max-w-xs">
+          <div className="relative w-full sm:max-w-sm">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar por número o cliente…"
+              placeholder="Buscar facturas por número o cliente…"
               className="pl-9"
             />
           </div>
@@ -122,7 +112,7 @@ export function InvoicesTable({ facturas, clientes }: InvoicesTableProps) {
             value={filter}
             onValueChange={(v) => setFilter(v as "todos" | EstadoFactura)}
           >
-            <SelectTrigger className="w-full sm:w-48">
+            <SelectTrigger className="w-full sm:w-56">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -134,13 +124,13 @@ export function InvoicesTable({ facturas, clientes }: InvoicesTableProps) {
             </SelectContent>
           </Select>
         </div>
-        <Button type="button" onClick={() => router.push("/invoices/new")}>
-          <Plus className="mr-2 h-4 w-4" />
+        <Button type="button" size="xl" onClick={() => router.push("/invoices/new")}>
+          <Plus className="h-4 w-4" />
           Nueva factura
         </Button>
       </div>
 
-      <div className="rounded-lg border bg-card">
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
         <Table>
           <TableHeader>
             <TableRow>
@@ -156,7 +146,7 @@ export function InvoicesTable({ facturas, clientes }: InvoicesTableProps) {
               <TableEmpty colSpan={5}>
                 <div className="flex flex-col items-center gap-2 py-6 text-center">
                   <FileText className="h-8 w-8 text-muted-foreground/60" />
-                  <p className="text-sm font-medium">
+                  <p className="text-sm font-medium text-foreground">
                     {facturas.length === 0
                       ? "Aún no tienes facturas"
                       : "Ninguna factura coincide con tu filtro"}
@@ -194,7 +184,7 @@ export function InvoicesTable({ facturas, clientes }: InvoicesTableProps) {
                     <TableCell>
                       <Link
                         href={`/invoices/${f.id}`}
-                        className="font-mono font-medium hover:underline"
+                        className="font-mono font-medium text-foreground hover:underline"
                         onClick={(e) => e.stopPropagation()}
                       >
                         {f.numero}
@@ -212,7 +202,7 @@ export function InvoicesTable({ facturas, clientes }: InvoicesTableProps) {
                         {cliente?.nombre ?? "Sin cliente"}
                       </span>
                     </TableCell>
-                    <TableCell className="text-right font-mono font-semibold tabular-nums">
+                    <TableCell className="text-right font-mono font-semibold tabular-nums text-foreground">
                       {formatCOP(Number(f.total))}
                     </TableCell>
                     <TableCell className="hidden md:table-cell">
@@ -229,6 +219,13 @@ export function InvoicesTable({ facturas, clientes }: InvoicesTableProps) {
             )}
           </TableBody>
         </Table>
+        {filtered.length > 0 ? (
+          <div className="flex items-center justify-between border-t border-border px-6 py-4 text-label-sm text-muted-foreground font-label-sm">
+            <span>
+              Mostrando {filtered.length} de {facturas.length} facturas
+            </span>
+          </div>
+        ) : null}
       </div>
     </div>
   )

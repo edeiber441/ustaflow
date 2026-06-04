@@ -1,7 +1,7 @@
 "use client"
 
-import { useState, useTransition } from "react"
-import { useForm } from "react-hook-form"
+import { useEffect, useState, useTransition } from "react"
+import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { format } from "date-fns"
 import { Loader2, Trash2 } from "lucide-react"
@@ -38,7 +38,7 @@ import {
   type ActionResult,
 } from "@/app/(dashboard)/calendar/actions"
 import { citaSchema, type CitaInput } from "@/lib/validators/cita"
-import type { Cita } from "@/types/database"
+import type { Cita, Servicio } from "@/types/database"
 import { DeleteAppointmentDialog } from "@/components/calendar/delete-appointment-dialog"
 
 interface AppointmentFormDialogProps {
@@ -48,6 +48,8 @@ interface AppointmentFormDialogProps {
   initialDate?: Date
   initialHour?: number
   clientes: { id: string; nombre: string }[]
+  trabajadores: { id: string; nombre: string }[]
+  servicios: Servicio[]
   onSaved?: () => void
 }
 
@@ -73,6 +75,8 @@ export function AppointmentFormDialog({
   initialDate,
   initialHour,
   clientes,
+  trabajadores,
+  servicios,
   onSaved,
 }: AppointmentFormDialogProps) {
   const isEdit = Boolean(cita)
@@ -86,9 +90,11 @@ export function AppointmentFormDialog({
         horaInicio: timeOf(cita.fecha_hora_inicio),
         horaFin: timeOf(cita.fecha_hora_fin),
         clienteId: cita.cliente_id ?? undefined,
+        trabajadorId: cita.trabajador_id ?? "",
+        servicioId: cita.servicio_id ?? "",
         estado: cita.estado,
-        titulo: "",
-        notas: "",
+        titulo: cita.titulo ?? "",
+        notas: cita.notas ?? "",
       }
     : {
         fecha: initialDate ? ymd(initialDate) : ymd(new Date()),
@@ -99,6 +105,8 @@ export function AppointmentFormDialog({
           ? `${String(Math.min(23, initialHour + 1)).padStart(2, "0")}:00`
           : "10:00",
         clienteId: undefined,
+        trabajadorId: "",
+        servicioId: "",
         estado: "agendada",
         titulo: "",
         notas: "",
@@ -119,6 +127,37 @@ export function AppointmentFormDialog({
     onOpenChange(next)
   }
 
+  /**
+   * Autocalcula la hora de fin cuando el usuario elige un servicio con
+   * `duracion_min` y aún no se ha establecido un fin manualmente. Si ya
+   * hay un fin diferente al default (inicio+1h), respeta el valor actual
+   * para no pisar ediciones del usuario.
+   */
+  const watchedServicioId = useWatch({ control: form.control, name: "servicioId" })
+  const watchedFecha = useWatch({ control: form.control, name: "fecha" })
+  const watchedHoraInicio = useWatch({ control: form.control, name: "horaInicio" })
+
+  useEffect(() => {
+    const servicio = servicios.find((s) => s.id === watchedServicioId)
+    if (!servicio?.duracion_min) return
+    if (!watchedFecha || !watchedHoraInicio) return
+
+    const inicio = new Date(`${watchedFecha}T${watchedHoraInicio}:00`)
+    if (Number.isNaN(inicio.getTime())) return
+    const fin = new Date(inicio.getTime() + servicio.duracion_min * 60_000)
+    const finStr = format(fin, "HH:mm")
+    const finActual = form.getValues("horaFin")
+    const defaultFin = format(
+      new Date(inicio.getTime() + 60 * 60_000),
+      "HH:mm",
+    )
+    // Solo autocalcular si el fin actual es vacío o coincide con el default
+    // (inicio+1h). Evita pisar ediciones del usuario.
+    if (!finActual || finActual === watchedHoraInicio || finActual === defaultFin) {
+      form.setValue("horaFin", finStr, { shouldDirty: true })
+    }
+  }, [watchedServicioId, watchedFecha, watchedHoraInicio, servicios, form])
+
   const onSubmit = (data: CitaInput) => {
     setServerError(null)
     const fd = new FormData()
@@ -126,6 +165,8 @@ export function AppointmentFormDialog({
     fd.append("horaInicio", data.horaInicio)
     fd.append("horaFin", data.horaFin)
     if (data.clienteId) fd.append("clienteId", data.clienteId)
+    fd.append("trabajadorId", data.trabajadorId)
+    fd.append("servicioId", data.servicioId)
     fd.append("estado", data.estado)
     if (data.titulo) fd.append("titulo", data.titulo)
     if (data.notas) fd.append("notas", data.notas)
@@ -174,6 +215,79 @@ export function AppointmentFormDialog({
               onSubmit={form.handleSubmit(onSubmit)}
               className="space-y-4"
             >
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField
+                  control={form.control}
+                  name="trabajadorId"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Colaborador</FormLabel>
+                      <Select
+                        onValueChange={field.onChange}
+                        value={field.value || "__none__"}
+                        disabled={isPending}
+                      >
+                        <FormControl>
+                          <SelectTrigger className="w-full">
+                            <SelectValue placeholder="Selecciona…" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {trabajadores.length === 0 ? (
+                            <SelectItem value="__none__" disabled>
+                              Sin colaboradores
+                            </SelectItem>
+                          ) : (
+                            trabajadores.map((t) => (
+                              <SelectItem key={t.id} value={t.id}>
+                                {t.nombre}
+                              </SelectItem>
+                            ))
+                          )}
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name="servicioId"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Servicio</FormLabel>
+                      <Select
+                        onValueChange={field.onChange}
+                        value={field.value || "__none__"}
+                        disabled={isPending}
+                      >
+                        <FormControl>
+                          <SelectTrigger className="w-full">
+                            <SelectValue placeholder="Selecciona…" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {servicios.length === 0 ? (
+                            <SelectItem value="__none__" disabled>
+                              Sin servicios
+                            </SelectItem>
+                          ) : (
+                            servicios.map((s) => (
+                              <SelectItem key={s.id} value={s.id}>
+                                {s.nombre}
+                                {s.duracion_min ? ` · ${s.duracion_min} min` : ""}
+                              </SelectItem>
+                            ))
+                          )}
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+
               <FormField
                 control={form.control}
                 name="clienteId"

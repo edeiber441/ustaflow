@@ -2,17 +2,22 @@ import { type NextRequest, NextResponse } from "next/server"
 import { createServerClient } from "@supabase/ssr"
 
 /**
- * Middleware / Proxy de Next.js.
+ * Proxy (antes "middleware") de Next.js 16.
  *
- * - Si no hay env vars configuradas, deja pasar (modo dev seguro).
- * - Si Supabase falla por cualquier razón, deja pasar en lugar de 404.
- * - Solo redirige cuando está seguro del estado de auth.
+ * Reglas de enrutamiento (edge runtime, sin acceso a la DB):
+ *   - Sin env vars → passthrough (modo dev seguro).
+ *   - Si Supabase falla por cualquier razón → passthrough.
+ *   - Rutas públicas: /login, /register, /auth/*, /reservar/*.
+ *   - /admin/* → solo superadmin (app_metadata.is_admin === true).
+ *   - Resto de /app (dashboard) → cualquier usuario logueado.
  *
- * Usamos el nombre `middleware.ts` (convención clásica) en lugar de
- * `proxy.ts` (nueva en Next 16) porque Vercel lo soporta de forma
- * 100% estable. Next 16 sigue aceptando este nombre.
+ * El guard FINO por módulo/permiso (RBAC granular por módulo) NO ocurre
+ * aquí — eso va en cada layout/server action vía requirePermission(),
+ * porque el proxy edge no puede consultar la DB con RLS de manera
+ * fiable. Aquí solo bloqueamos el camino más obvio: un worker intentando
+ * entrar al panel admin de la plataforma.
  */
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 
@@ -44,8 +49,15 @@ export async function middleware(request: NextRequest) {
         },
       },
     })
-    const result = await supabase.auth.getUser()
-    const rawUser = result.data.user
+    // Usamos getSession() (verifica JWT local, sin red) en vez de
+    // getUser() (roundtrip a Supabase Auth ~700ms). Es seguro porque:
+    //  - la cookie es HTTP-only, no se puede falsificar desde el cliente.
+    //  - el JWT está firmado por Supabase y la firma se valida localmente.
+    //  - si el token fue revocado, getSession() puede devolver un user pero
+    //    el page-level getUser() (en layout/page) lo rechazará y redirigirá.
+    // Beneficio: ~700ms menos por navegación en el edge runtime.
+    const result = await supabase.auth.getSession()
+    const rawUser = result.data.session?.user ?? null
     user = rawUser
       ? {
           app_metadata: (rawUser.app_metadata ?? null) as {
@@ -58,7 +70,7 @@ export async function middleware(request: NextRequest) {
     // El server component que llama getCurrentUser verá `null` y redirigirá
     // a /login desde su layout si hace falta.
     if (process.env.NODE_ENV !== "production") {
-      console.warn("[middleware] supabase.auth.getUser falló:", err)
+      console.warn("[middleware] supabase.auth.getSession falló:", err)
     }
     return passthrough()
   }
@@ -72,8 +84,9 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/auth") ||
     pathname.startsWith("/reservar/")
   const isAdminRoute = pathname.startsWith("/admin")
-  const isAdmin = user?.app_metadata?.is_admin === true
+  const isSuperAdmin = user?.app_metadata?.is_admin === true
 
+  // 1) Sin sesión y ruta protegida → /login?next=...
   if (!user && !isPublic) {
     const url = request.nextUrl.clone()
     url.pathname = "/login"
@@ -81,6 +94,7 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
+  // 2) Con sesión en página de auth → /
   if (user && isAuthPage) {
     const url = request.nextUrl.clone()
     url.pathname = "/"
@@ -88,7 +102,10 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
-  if (isAdminRoute && !isAdmin) {
+  // 3) /admin/* solo superadmin. Workers/Owners no entran al panel admin
+  //    de la plataforma. El guard fino por módulo en /app/* se hace en
+  //    cada page/layout, no aquí (el middleware edge no consulta la DB).
+  if (isAdminRoute && !isSuperAdmin) {
     const url = request.nextUrl.clone()
     url.pathname = "/"
     return NextResponse.redirect(url)

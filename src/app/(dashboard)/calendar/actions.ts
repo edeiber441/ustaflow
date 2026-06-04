@@ -2,9 +2,9 @@
 
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
-import { getCurrentUser } from "@/lib/supabase/user"
+import { requirePermission, requirePermissionForWrite } from "@/lib/auth/roles"
 import { citaSchema, normalizeCita } from "@/lib/validators/cita"
-import type { Cita } from "@/types/database"
+import type { Cita, Servicio, Trabajador } from "@/types/database"
 
 export type ActionResult = {
   ok: boolean
@@ -29,6 +29,18 @@ function fieldErrorsFromZod(error: unknown): Record<string, string[]> {
   return {}
 }
 
+/**
+ * Mensaje legible cuando el trigger `citas_check_overlap` (P0001 "OVERLAP:")
+ * bloquea la creación o edición de una cita. Devuelve `null` si no es
+ * un error de superposición (deja pasar el mensaje original).
+ */
+function overlapErrorMessage(error: { code?: string; message?: string }): string | null {
+  if (error.code === "P0001" && (error.message ?? "").startsWith("OVERLAP:")) {
+    return "El colaborador ya tiene una cita en ese horario."
+  }
+  return null
+}
+
 /** Combina fecha (YYYY-MM-DD) + hora (HH:MM) en un ISO string con la zona local del servidor. */
 function combineToISO(date: string, time: string): string {
   // Construimos como si fuera local y dejamos que la BD (timestamptz) lo guarde en UTC
@@ -38,7 +50,7 @@ function combineToISO(date: string, time: string): string {
 /** Trae las citas cuyo inicio esté dentro del rango [fromISO, toISO). */
 export async function listCitasAction(
   fromISO: string,
-  toISO: string
+  toISO: string,
 ): Promise<Cita[]> {
   const supabase = await createClient()
   const { data, error } = await supabase
@@ -69,11 +81,66 @@ export async function listClientesForSelectAction(): Promise<
   return data ?? []
 }
 
+/**
+ * Lista de trabajadores activos para selects. RLS por tenant+permiso "workers".
+ * Filtra los inactivos (no se deben asignar a nuevas citas).
+ */
+export async function listTrabajadoresForSelectAction(): Promise<
+  { id: string; nombre: string }[]
+> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("trabajadores")
+    .select("id, nombre")
+    .eq("activo", true)
+    .order("nombre", { ascending: true })
+  if (error) {
+    console.error("listTrabajadoresForSelectAction", error)
+    return []
+  }
+  return (data ?? []) as { id: string; nombre: string }[]
+}
+
+/**
+ * Lista de servicios activos para selects (con duración para autocalcular fin).
+ * RLS por tenant+permiso "services".
+ */
+export async function listServiciosForSelectAction(): Promise<Servicio[]> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("servicios")
+    .select("*")
+    .eq("activo", true)
+    .order("nombre", { ascending: true })
+  if (error) {
+    console.error("listServiciosForSelectAction", error)
+    return []
+  }
+  return (data ?? []) as Servicio[]
+}
+
+/** Para la grid: nombre + duracion_min (necesario para filtros/autofill). */
+export async function listTrabajadoresFullAction(): Promise<Trabajador[]> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("trabajadores")
+    .select("*")
+    .order("nombre", { ascending: true })
+  if (error) {
+    console.error("listTrabajadoresFullAction", error)
+    return []
+  }
+  return (data ?? []) as Trabajador[]
+}
+
 export async function createCitaAction(
-  formData: FormData
+  formData: FormData,
 ): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requirePermissionForWrite("calendar")
+  const tenantId = session.tenantId
+  if (!tenantId) {
+    return { ok: false, message: "No se pudo determinar el tenant." }
+  }
 
   const parsed = citaSchema.safeParse(formDataToObject(formData))
   if (!parsed.success) {
@@ -83,14 +150,21 @@ export async function createCitaAction(
   const data = normalizeCita(parsed.data)
   const supabase = await createClient()
   const { error } = await supabase.from("citas").insert({
-    user_id: user.id,
+    tenant_id: tenantId,
+    user_id: session.userId,
     cliente_id: data.clienteId,
+    trabajador_id: data.trabajadorId,
+    servicio_id: data.servicioId,
     fecha_hora_inicio: combineToISO(data.fecha, data.horaInicio),
     fecha_hora_fin: combineToISO(data.fecha, data.horaFin),
     estado: data.estado,
+    titulo: data.titulo,
+    notas: data.notas,
   })
 
   if (error) {
+    const overlap = overlapErrorMessage(error as { code?: string; message?: string })
+    if (overlap) return { ok: false, message: overlap }
     return { ok: false, message: error.message }
   }
 
@@ -100,10 +174,13 @@ export async function createCitaAction(
 
 export async function updateCitaAction(
   id: string,
-  formData: FormData
+  formData: FormData,
 ): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requirePermissionForWrite("calendar")
+  const tenantId = session.tenantId
+  if (!tenantId) {
+    return { ok: false, message: "No se pudo determinar el tenant." }
+  }
 
   const parsed = citaSchema.safeParse(formDataToObject(formData))
   if (!parsed.success) {
@@ -116,14 +193,20 @@ export async function updateCitaAction(
     .from("citas")
     .update({
       cliente_id: data.clienteId,
+      trabajador_id: data.trabajadorId,
+      servicio_id: data.servicioId,
       fecha_hora_inicio: combineToISO(data.fecha, data.horaInicio),
       fecha_hora_fin: combineToISO(data.fecha, data.horaFin),
       estado: data.estado,
+      titulo: data.titulo,
+      notas: data.notas,
     })
     .eq("id", id)
-    .eq("user_id", user.id)
+    .eq("tenant_id", tenantId)
 
   if (error) {
+    const overlap = overlapErrorMessage(error as { code?: string; message?: string })
+    if (overlap) return { ok: false, message: overlap }
     return { ok: false, message: error.message }
   }
 
@@ -132,15 +215,18 @@ export async function updateCitaAction(
 }
 
 export async function deleteCitaAction(id: string): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requirePermission("calendar")
+  const tenantId = session.tenantId
+  if (!tenantId) {
+    return { ok: false, message: "No se pudo determinar el tenant." }
+  }
 
   const supabase = await createClient()
   const { error } = await supabase
     .from("citas")
     .delete()
     .eq("id", id)
-    .eq("user_id", user.id)
+    .eq("tenant_id", tenantId)
 
   if (error) {
     return { ok: false, message: error.message }

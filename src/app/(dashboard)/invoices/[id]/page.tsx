@@ -1,6 +1,10 @@
 import { notFound } from "next/navigation"
 import { PageHeader } from "@/components/shared/page-header"
 import { InvoiceForm } from "@/components/invoices/invoice-form"
+import { requirePermission, isOwner } from "@/lib/auth/roles"
+import { listProductosAction } from "../../inventory/actions"
+import { listServiciosAction } from "../../services/actions"
+import { listTrabajadoresAction } from "../../workers/actions"
 import {
   getFacturaConLineasAction,
   listClientesForFacturaAction,
@@ -11,11 +15,16 @@ interface PageProps {
 }
 
 export default async function EditInvoicePage({ params }: PageProps) {
+  await requirePermission("invoices")
   const { id } = await params
-  const [factura, clientes] = await Promise.all([
-    getFacturaConLineasAction(id),
-    listClientesForFacturaAction(),
-  ])
+  const [factura, clientes, productos, servicios, trabajadores] =
+    await Promise.all([
+      getFacturaConLineasAction(id),
+      listClientesForFacturaAction(),
+      listProductosAction(),
+      listServiciosAction(),
+      listTrabajadoresAction(),
+    ])
   if (!factura) notFound()
 
   return (
@@ -28,6 +37,10 @@ export default async function EditInvoicePage({ params }: PageProps) {
         mode="edit"
         initialFactura={factura}
         clientes={clientes}
+        productos={productos}
+        servicios={servicios}
+        trabajadores={trabajadores}
+        canChangeStatus={await isOwner()}
       />
     </div>
   )

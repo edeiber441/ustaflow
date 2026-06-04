@@ -1,8 +1,10 @@
 import { PageHeader } from "@/components/shared/page-header"
 import { ClientsTable } from "@/components/clients/clients-table"
+import { requirePermission } from "@/lib/auth/roles"
 import { listClientes } from "./actions"
 
 export default async function ClientsPage() {
+  await requirePermission("clientes")
   const clientes = await listClientes()
 
   return (

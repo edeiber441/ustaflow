@@ -9,9 +9,12 @@ import {
   ArrowLeft,
   ArrowRight,
   Loader2,
+  Lock,
+  Package,
   Plus,
   Printer,
   Save,
+  Scissors,
   Trash2,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -47,9 +50,12 @@ import {
 import { cn } from "@/lib/utils"
 import { formatCOP, formatCOPDecimal } from "@/lib/format"
 import {
+  ESTADOS_FACTURA,
+  LINEA_TIPOS,
   computeTotals,
   facturaSchema,
   type FacturaInput,
+  type LineaTipo,
 } from "@/lib/validators/factura"
 import {
   createFacturaAction,
@@ -57,22 +63,40 @@ import {
   updateFacturaAction,
   type ActionResult,
 } from "@/app/(dashboard)/invoices/actions"
-import type { Cliente, Factura, FacturaLinea } from "@/types/database"
+import type {
+  Cliente,
+  Factura,
+  FacturaLinea,
+  Producto,
+  Servicio,
+  Trabajador,
+} from "@/types/database"
 
 interface InvoiceFormProps {
   mode: "create" | "edit"
   initialFactura?: Factura & { lineas: FacturaLinea[] }
   clientes: Cliente[]
+  productos?: Producto[]
+  servicios?: Servicio[]
+  trabajadores?: Trabajador[]
   nextNumero?: string
+  /** ¿El usuario actual es Owner? Define si ve el selector de estado. */
+  canChangeStatus: boolean
 }
 
-const ESTADO_OPTIONS = [
-  { value: "borrador", label: "Borrador" },
+const ESTADO_OPTIONS: { value: (typeof ESTADOS_FACTURA)[number]; label: string }[] = [
   { value: "emitida", label: "Emitida" },
   { value: "pagada", label: "Pagada" },
-  { value: "vencida", label: "Vencida" },
-  { value: "anulada", label: "Anulada" },
-] as const
+  { value: "no_pagada", label: "No pagada" },
+]
+
+const TIPO_OPTIONS: { value: LineaTipo; label: string }[] = [
+  { value: "manual", label: "Manual" },
+  { value: "producto", label: "Producto" },
+  { value: "servicio", label: "Servicio" },
+]
+
+const TIPO_NONE = "__none__"
 
 function todayISO(): string {
   return format(new Date(), "yyyy-MM-dd")
@@ -83,11 +107,45 @@ function parseNum(s: string, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback
 }
 
+function lineaTipoToBadge(tipo: LineaTipo) {
+  if (tipo === "producto") {
+    return { label: "Prod", icon: Package }
+  }
+  if (tipo === "servicio") {
+    return { label: "Serv", icon: Scissors }
+  }
+  return { label: "Manual", icon: null }
+}
+
+function emptyLinea(): {
+  tipo: LineaTipo
+  descripcion: string
+  cantidad: string
+  precioUnitario: string
+  productoId: string
+  servicioId: string
+  trabajadorId: string
+} {
+  return {
+    tipo: "manual",
+    descripcion: "",
+    cantidad: "1",
+    precioUnitario: "0",
+    productoId: "",
+    servicioId: "",
+    trabajadorId: "",
+  }
+}
+
 export function InvoiceForm({
   mode,
   initialFactura,
   clientes,
+  productos = [],
+  servicios = [],
+  trabajadores = [],
   nextNumero,
+  canChangeStatus,
 }: InvoiceFormProps) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
@@ -99,12 +157,14 @@ export function InvoiceForm({
       return {
         clienteId: initialFactura.cliente_id ?? "",
         fechaEmision: initialFactura.fecha_emision,
-        fechaVencimiento: initialFactura.fecha_vencimiento ?? "",
         estado: initialFactura.estado,
-        tasaImpuesto: String(initialFactura.tasa_impuesto),
         notas: initialFactura.notas ?? "",
         lineas: initialFactura.lineas.map((l) => ({
           id: l.id,
+          tipo: (l.tipo as LineaTipo) ?? "manual",
+          productoId: l.producto_id ?? "",
+          servicioId: l.servicio_id ?? "",
+          trabajadorId: l.trabajador_id ?? "",
           descripcion: l.descripcion,
           cantidad: String(l.cantidad),
           precioUnitario: String(l.precio_unitario),
@@ -114,13 +174,9 @@ export function InvoiceForm({
     return {
       clienteId: "",
       fechaEmision: todayISO(),
-      fechaVencimiento: "",
-      estado: "borrador",
-      tasaImpuesto: "19",
+      estado: "emitida",
       notas: "",
-      lineas: [
-        { descripcion: "", cantidad: "1", precioUnitario: "0" },
-      ],
+      lineas: [emptyLinea()],
     }
   }, [initialFactura])
 
@@ -135,27 +191,74 @@ export function InvoiceForm({
   })
 
   const watchedLineas = useWatch({ control: form.control, name: "lineas" })
-  const watchedTasa = useWatch({ control: form.control, name: "tasaImpuesto" })
+  const watchedEstado = useWatch({ control: form.control, name: "estado" })
 
-  const totals = useMemo(() => {
-    if (!watchedLineas) return { subtotal: 0, impuestos: 0, total: 0 }
+  const totales = useMemo(() => {
+    if (!watchedLineas) return { subtotal: 0, total: 0 }
     const lineasForCompute = watchedLineas.map((l) => ({
       id: l?.id,
+      tipo: l?.tipo ?? "manual",
       descripcion: l?.descripcion ?? "",
       cantidad: l?.cantidad ?? "0",
       precioUnitario: l?.precioUnitario ?? "0",
     }))
-    return computeTotals(lineasForCompute, watchedTasa ?? "0")
-  }, [watchedLineas, watchedTasa])
+    return computeTotals(
+      lineasForCompute as unknown as Parameters<typeof computeTotals>[0]
+    )
+  }, [watchedLineas])
+
+  function handleTipoChange(index: number, nuevoTipo: LineaTipo) {
+    form.setValue(`lineas.${index}.tipo`, nuevoTipo, { shouldValidate: false })
+    if (nuevoTipo === "manual") {
+      form.setValue(`lineas.${index}.productoId`, "")
+      form.setValue(`lineas.${index}.servicioId`, "")
+      form.setValue(`lineas.${index}.trabajadorId`, "")
+    } else if (nuevoTipo === "producto") {
+      form.setValue(`lineas.${index}.servicioId`, "")
+      form.setValue(`lineas.${index}.trabajadorId`, "")
+    } else if (nuevoTipo === "servicio") {
+      form.setValue(`lineas.${index}.productoId`, "")
+    }
+  }
+
+  function handleProductoChange(index: number, productoId: string) {
+    form.setValue(`lineas.${index}.productoId`, productoId)
+    if (productoId && productoId !== TIPO_NONE) {
+      const p = productos.find((x) => x.id === productoId)
+      if (p) {
+        form.setValue(`lineas.${index}.descripcion`, p.nombre, {
+          shouldDirty: true,
+        })
+        form.setValue(
+          `lineas.${index}.precioUnitario`,
+          String(p.precio ?? 0),
+          { shouldDirty: true }
+        )
+      }
+    }
+  }
+
+  function handleServicioChange(index: number, servicioId: string) {
+    form.setValue(`lineas.${index}.servicioId`, servicioId)
+    if (servicioId && servicioId !== TIPO_NONE) {
+      const s = servicios.find((x) => x.id === servicioId)
+      if (s) {
+        form.setValue(`lineas.${index}.descripcion`, s.nombre, {
+          shouldDirty: true,
+        })
+        form.setValue(`lineas.${index}.precioUnitario`, String(s.precio ?? 0), {
+          shouldDirty: true,
+        })
+      }
+    }
+  }
 
   const onSubmit = (data: FacturaInput) => {
     setServerError(null)
     const fd = new FormData()
     if (data.clienteId) fd.append("clienteId", data.clienteId)
     fd.append("fechaEmision", data.fechaEmision)
-    if (data.fechaVencimiento) fd.append("fechaVencimiento", data.fechaVencimiento)
     fd.append("estado", data.estado)
-    fd.append("tasaImpuesto", data.tasaImpuesto)
     if (data.notas) fd.append("notas", data.notas)
     fd.append("lineas", JSON.stringify(data.lineas))
 
@@ -180,7 +283,6 @@ export function InvoiceForm({
         if (result.fieldErrors) {
           for (const [key, value] of Object.entries(result.fieldErrors)) {
             if (value?.[0]) {
-              // Soporta paths anidados como "lineas.0.descripcion"
               form.setError(key as keyof FacturaInput, { message: value[0] })
             }
           }
@@ -204,6 +306,7 @@ export function InvoiceForm({
   }
 
   const numero = initialFactura?.numero ?? nextNumero ?? "FAC-?"
+  const estadoActual = initialFactura?.estado ?? watchedEstado ?? "emitida"
 
   return (
     <>
@@ -212,7 +315,6 @@ export function InvoiceForm({
           onSubmit={form.handleSubmit(onSubmit)}
           className="space-y-6"
         >
-          {/* Cabecera */}
           <Card>
             <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -225,14 +327,12 @@ export function InvoiceForm({
                     : "Edita los datos de la factura."}
                 </p>
               </div>
-              {initialFactura ? (
-                <Badge variant="outline" className="w-fit">
-                  {ESTADO_OPTIONS.find((o) => o.value === initialFactura.estado)
-                    ?.label ?? initialFactura.estado}
-                </Badge>
-              ) : null}
+              <Badge variant="outline" className="w-fit">
+                {ESTADO_OPTIONS.find((o) => o.value === estadoActual)?.label ??
+                  estadoActual}
+              </Badge>
             </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <FormField
                 control={form.control}
                 name="clienteId"
@@ -241,9 +341,9 @@ export function InvoiceForm({
                     <FormLabel>Cliente</FormLabel>
                     <Select
                       onValueChange={(v) =>
-                        field.onChange(v === "__none__" ? "" : v)
+                        field.onChange(v === TIPO_NONE ? "" : v)
                       }
-                      value={field.value || "__none__"}
+                      value={field.value || TIPO_NONE}
                       disabled={isPending}
                     >
                       <FormControl>
@@ -252,7 +352,7 @@ export function InvoiceForm({
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
-                        <SelectItem value="__none__">— Sin cliente —</SelectItem>
+                        <SelectItem value={TIPO_NONE}>— Sin cliente —</SelectItem>
                         {clientes.map((c) => (
                           <SelectItem key={c.id} value={c.id}>
                             {c.nombre}
@@ -278,29 +378,9 @@ export function InvoiceForm({
                   </FormItem>
                 )}
               />
-
-              <FormField
-                control={form.control}
-                name="fechaVencimiento"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Vencimiento</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="date"
-                        disabled={isPending}
-                        {...field}
-                        value={field.value ?? ""}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
             </CardContent>
           </Card>
 
-          {/* Líneas */}
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle className="text-base">Líneas de detalle</CardTitle>
@@ -308,104 +388,275 @@ export function InvoiceForm({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() =>
-                  append({ descripcion: "", cantidad: "1", precioUnitario: "0" })
-                }
+                onClick={() => append(emptyLinea())}
                 disabled={isPending}
               >
                 <Plus className="mr-2 h-4 w-4" />
                 Agregar línea
               </Button>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="space-y-4">
               {fields.map((field, index) => {
                 const watched = watchedLineas?.[index]
+                const tipo: LineaTipo = (watched?.tipo as LineaTipo) ?? "manual"
                 const cantidad = parseNum(watched?.cantidad ?? "0")
                 const precio = parseNum(watched?.precioUnitario ?? "0")
                 const subtotal = cantidad * precio
+                const badge = lineaTipoToBadge(tipo)
+                const BadgeIcon = badge.icon
                 return (
                   <div
                     key={field.id}
-                    className="grid items-start gap-2 sm:grid-cols-12"
+                    className="rounded-lg border bg-card/50 p-3"
                   >
-                    <FormField
-                      control={form.control}
-                      name={`lineas.${index}.descripcion`}
-                      render={({ field: f }) => (
-                        <FormItem className="sm:col-span-6">
-                          {index === 0 ? <FormLabel>Descripción</FormLabel> : null}
-                          <FormControl>
-                            <Input
-                              placeholder="Ej: Corte de cabello"
-                              autoComplete="off"
-                              disabled={isPending}
-                              {...f}
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name={`lineas.${index}.cantidad`}
-                      render={({ field: f }) => (
-                        <FormItem className="sm:col-span-2">
-                          {index === 0 ? <FormLabel>Cant.</FormLabel> : null}
-                          <FormControl>
-                            <Input
-                              type="text"
-                              inputMode="decimal"
-                              autoComplete="off"
-                              disabled={isPending}
-                              {...f}
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name={`lineas.${index}.precioUnitario`}
-                      render={({ field: f }) => (
-                        <FormItem className="sm:col-span-3">
-                          {index === 0 ? <FormLabel>Precio unit.</FormLabel> : null}
-                          <FormControl>
-                            <Input
-                              type="text"
-                              inputMode="decimal"
-                              autoComplete="off"
-                              disabled={isPending}
-                              {...f}
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <div className="flex items-end gap-1 sm:col-span-1">
-                      <div
-                        className={cn(
-                          "flex h-9 w-full items-center justify-end rounded-md border bg-muted/30 px-2 text-sm font-mono tabular-nums",
-                          index === 0 && "sm:mt-[1.4rem]"
-                        )}
-                      >
-                        {formatCOPDecimal(subtotal)}
+                    <div className="mb-2 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-muted-foreground">
+                          #{index + 1}
+                        </span>
+                        <Badge
+                          variant="outline"
+                          className="font-mono text-[10px] uppercase tracking-wide"
+                        >
+                          {BadgeIcon ? (
+                            <BadgeIcon className="mr-1 h-3 w-3" />
+                          ) : null}
+                          {badge.label}
+                        </Badge>
                       </div>
                       {fields.length > 1 ? (
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon"
-                          className="h-9 w-9 text-muted-foreground hover:text-destructive"
+                          size="sm"
+                          className="h-7 px-2 text-muted-foreground hover:text-destructive"
                           onClick={() => remove(index)}
                           disabled={isPending}
                           aria-label="Eliminar línea"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="mr-1 h-3.5 w-3.5" />
+                          Quitar
                         </Button>
                       ) : null}
+                    </div>
+
+                    <div className="grid items-start gap-2 sm:grid-cols-12">
+                      <FormField
+                        control={form.control}
+                        name={`lineas.${index}.tipo`}
+                        render={() => (
+                          <FormItem className="sm:col-span-3">
+                            {index === 0 ? <FormLabel>Tipo</FormLabel> : null}
+                            <Select
+                              value={tipo}
+                              onValueChange={(v) =>
+                                handleTipoChange(index, v as LineaTipo)
+                              }
+                              disabled={isPending}
+                            >
+                              <FormControl>
+                                <SelectTrigger className="w-full">
+                                  <SelectValue />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                {TIPO_OPTIONS.map((o) => (
+                                  <SelectItem key={o.value} value={o.value}>
+                                    {o.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      {tipo === "producto" ? (
+                        <FormField
+                          control={form.control}
+                          name={`lineas.${index}.productoId`}
+                          render={() => (
+                            <FormItem className="sm:col-span-3">
+                              {index === 0 ? <FormLabel>Producto</FormLabel> : null}
+                              <Select
+                                value={
+                                  (watched?.productoId as string) || TIPO_NONE
+                                }
+                                onValueChange={(v) =>
+                                  handleProductoChange(index, v)
+                                }
+                                disabled={isPending}
+                              >
+                                <FormControl>
+                                  <SelectTrigger className="w-full">
+                                    <SelectValue placeholder="Selecciona" />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent>
+                                  <SelectItem value={TIPO_NONE}>
+                                    — Selecciona —
+                                  </SelectItem>
+                                  {productos.map((p) => (
+                                    <SelectItem key={p.id} value={p.id}>
+                                      {p.nombre} · {formatCOP(Number(p.precio))}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      ) : null}
+
+                      {tipo === "servicio" ? (
+                        <>
+                          <FormField
+                            control={form.control}
+                            name={`lineas.${index}.servicioId`}
+                            render={() => (
+                              <FormItem className="sm:col-span-3">
+                                {index === 0 ? <FormLabel>Servicio</FormLabel> : null}
+                                <Select
+                                  value={
+                                    (watched?.servicioId as string) || TIPO_NONE
+                                  }
+                                  onValueChange={(v) =>
+                                    handleServicioChange(index, v)
+                                  }
+                                  disabled={isPending}
+                                >
+                                  <FormControl>
+                                    <SelectTrigger className="w-full">
+                                      <SelectValue placeholder="Selecciona" />
+                                    </SelectTrigger>
+                                  </FormControl>
+                                  <SelectContent>
+                                    <SelectItem value={TIPO_NONE}>
+                                      — Selecciona —
+                                    </SelectItem>
+                                    {servicios.map((s) => (
+                                      <SelectItem key={s.id} value={s.id}>
+                                        {s.nombre} · {formatCOP(Number(s.precio))}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name={`lineas.${index}.trabajadorId`}
+                            render={() => (
+                              <FormItem className="sm:col-span-3">
+                                {index === 0 ? <FormLabel>Colaborador</FormLabel> : null}
+                                <Select
+                                  value={
+                                    (watched?.trabajadorId as string) || TIPO_NONE
+                                  }
+                                  onValueChange={(v) =>
+                                    form.setValue(
+                                      `lineas.${index}.trabajadorId`,
+                                      v === TIPO_NONE ? "" : v
+                                    )
+                                  }
+                                  disabled={isPending}
+                                >
+                                  <FormControl>
+                                    <SelectTrigger className="w-full">
+                                      <SelectValue placeholder="Selecciona" />
+                                    </SelectTrigger>
+                                  </FormControl>
+                                  <SelectContent>
+                                    <SelectItem value={TIPO_NONE}>
+                                      — Selecciona —
+                                    </SelectItem>
+                                    {trabajadores.map((t) => (
+                                      <SelectItem key={t.id} value={t.id}>
+                                        {t.nombre}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </>
+                      ) : null}
+
+                      <FormField
+                        control={form.control}
+                        name={`lineas.${index}.descripcion`}
+                        render={({ field: f }) => (
+                          <FormItem
+                            className={cn(
+                              "sm:col-span-6",
+                              tipo !== "manual" && "sm:col-span-3"
+                            )}
+                          >
+                            {index === 0 ? <FormLabel>Descripción</FormLabel> : null}
+                            <FormControl>
+                              <Input
+                                placeholder="Descripción de la línea"
+                                autoComplete="off"
+                                disabled={isPending}
+                                {...f}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name={`lineas.${index}.cantidad`}
+                        render={({ field: f }) => (
+                          <FormItem className="sm:col-span-2">
+                            {index === 0 ? <FormLabel>Cant.</FormLabel> : null}
+                            <FormControl>
+                              <Input
+                                type="text"
+                                inputMode="decimal"
+                                autoComplete="off"
+                                disabled={isPending}
+                                {...f}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name={`lineas.${index}.precioUnitario`}
+                        render={({ field: f }) => (
+                          <FormItem className="sm:col-span-3">
+                            {index === 0 ? <FormLabel>Precio unit.</FormLabel> : null}
+                            <FormControl>
+                              <Input
+                                type="text"
+                                inputMode="decimal"
+                                autoComplete="off"
+                                disabled={isPending}
+                                {...f}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <div className="flex items-end gap-1 sm:col-span-1">
+                        <div className="flex h-9 w-full items-center justify-end rounded-md border bg-muted/30 px-2 text-sm font-mono tabular-nums">
+                          {formatCOPDecimal(subtotal)}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 )
@@ -413,59 +664,54 @@ export function InvoiceForm({
             </CardContent>
           </Card>
 
-          {/* Totales + estado + notas */}
           <div className="grid gap-4 lg:grid-cols-3">
             <Card className="lg:col-span-2">
               <CardContent className="grid gap-4 pt-6 sm:grid-cols-2">
-                <FormField
-                  control={form.control}
-                  name="estado"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Estado</FormLabel>
-                      <Select
-                        onValueChange={field.onChange}
-                        value={field.value}
-                        disabled={isPending}
-                      >
-                        <FormControl>
-                          <SelectTrigger className="w-full">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {ESTADO_OPTIONS.map((o) => (
-                            <SelectItem key={o.value} value={o.value}>
-                              {o.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="tasaImpuesto"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Tasa impuesto (%)</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="text"
-                          inputMode="decimal"
-                          placeholder="19"
-                          autoComplete="off"
+                {canChangeStatus ? (
+                  <FormField
+                    control={form.control}
+                    name="estado"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Estado</FormLabel>
+                        <Select
+                          onValueChange={field.onChange}
+                          value={field.value}
                           disabled={isPending}
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                        >
+                          <FormControl>
+                            <SelectTrigger className="w-full">
+                              <SelectValue />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {ESTADO_OPTIONS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>
+                                {o.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                ) : (
+                  <div className="rounded-md border bg-muted/30 px-3 py-2 text-sm">
+                    <div className="flex items-center gap-2 text-muted-foreground">
+                      <Lock className="h-3.5 w-3.5" />
+                      <span className="text-xs font-medium uppercase tracking-wide">
+                        Estado
+                      </span>
+                    </div>
+                    <p className="mt-1 text-sm font-medium">
+                      Emitida
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Solo el propietario puede marcarla como pagada o no pagada.
+                    </p>
+                  </div>
+                )}
 
                 <FormField
                   control={form.control}
@@ -496,26 +742,17 @@ export function InvoiceForm({
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Subtotal</span>
-                  <span className="font-mono tabular-nums">
-                    {formatCOP(totals.subtotal)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">
-                    Impuesto ({watchedTasa || "0"}%)
-                  </span>
-                  <span className="font-mono tabular-nums">
-                    {formatCOP(totals.impuestos)}
-                  </span>
-                </div>
-                <div className="mt-3 flex items-center justify-between border-t pt-3 text-base font-semibold">
+                <div className="flex items-center justify-between border-t pt-3 text-base font-semibold">
                   <span>Total</span>
                   <span className="font-mono tabular-nums">
-                    {formatCOP(totals.total)}
+                    {formatCOP(totales.total)}
                   </span>
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  {totales.total > 0
+                    ? "Total a cobrar al cliente"
+                    : "Agrega líneas para ver el total"}
+                </p>
               </CardContent>
             </Card>
           </div>
@@ -529,7 +766,6 @@ export function InvoiceForm({
             </p>
           ) : null}
 
-          {/* Acciones */}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <Button
               type="button"
@@ -625,3 +861,6 @@ export function InvoiceForm({
     </>
   )
 }
+
+// Re-exporto por si algún importador lo busca en este módulo.
+export { LINEA_TIPOS, ESTADOS_FACTURA }

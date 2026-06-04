@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
-import { getCurrentUser } from "@/lib/supabase/user"
+import { requirePermission, requirePermissionForWrite } from "@/lib/auth/roles"
 import { clienteSchema, normalizeCliente } from "@/lib/validators/client"
 import type { Cliente } from "@/types/database"
 
@@ -30,10 +30,14 @@ function fieldErrorsFromZod(error: unknown): Record<string, string[]> {
 }
 
 export async function listClientes(): Promise<Cliente[]> {
+  const session = await requirePermission("clientes")
+  const tenantId = session.tenantId
+  if (!tenantId) return []
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("clientes")
     .select("*")
+    .eq("tenant_id", tenantId)
     .order("nombre", { ascending: true })
   if (error) {
     console.error("listClientes:", error)
@@ -45,8 +49,9 @@ export async function listClientes(): Promise<Cliente[]> {
 export async function createClienteAction(
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requirePermissionForWrite("clientes")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
 
   const parsed = clienteSchema.safeParse(formDataToObject(formData))
   if (!parsed.success) {
@@ -56,7 +61,8 @@ export async function createClienteAction(
   const supabase = await createClient()
   const { error } = await supabase.from("clientes").insert({
     ...normalizeCliente(parsed.data),
-    user_id: user.id,
+    tenant_id: tenantId,
+    user_id: session.userId,
   })
 
   if (error) {
@@ -71,8 +77,9 @@ export async function updateClienteAction(
   id: string,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requirePermissionForWrite("clientes")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
 
   const parsed = clienteSchema.safeParse(formDataToObject(formData))
   if (!parsed.success) {
@@ -84,7 +91,7 @@ export async function updateClienteAction(
     .from("clientes")
     .update(normalizeCliente(parsed.data))
     .eq("id", id)
-    .eq("user_id", user.id)
+    .eq("tenant_id", tenantId)
 
   if (error) {
     return { ok: false, message: error.message }
@@ -95,15 +102,16 @@ export async function updateClienteAction(
 }
 
 export async function deleteClienteAction(id: string): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requirePermissionForWrite("clientes")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
 
   const supabase = await createClient()
   const { error } = await supabase
     .from("clientes")
     .delete()
     .eq("id", id)
-    .eq("user_id", user.id)
+    .eq("tenant_id", tenantId)
 
   if (error) {
     return { ok: false, message: error.message }

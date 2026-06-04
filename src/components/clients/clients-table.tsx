@@ -68,30 +68,30 @@ export function ClientsTable({ initialClientes }: ClientsTableProps) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative w-full sm:max-w-xs">
+        <div className="relative w-full sm:max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar cliente…"
+            placeholder="Buscar clientes…"
             className="pl-9"
           />
         </div>
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="outline" onClick={handleExport}>
-            <Download className="mr-2 h-4 w-4" />
+        <div className="flex items-center gap-3">
+          <Button type="button" variant="outline" size="xl" onClick={handleExport}>
+            <Download className="h-4 w-4" />
             Exportar CSV
           </Button>
-          <Button type="button" onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" />
+          <Button type="button" size="xl" onClick={openCreate}>
+            <Plus className="h-4 w-4" />
             Nuevo cliente
           </Button>
         </div>
       </div>
 
-      <div className="rounded-lg border bg-card">
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
         <Table>
           <TableHeader>
             <TableRow>
@@ -99,7 +99,7 @@ export function ClientsTable({ initialClientes }: ClientsTableProps) {
               <TableHead className="hidden sm:table-cell">Email</TableHead>
               <TableHead className="hidden md:table-cell">Teléfono</TableHead>
               <TableHead className="hidden lg:table-cell">Notas</TableHead>
-              <TableHead className="w-24 text-right">Acciones</TableHead>
+              <TableHead className="text-right">Acciones</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -107,7 +107,7 @@ export function ClientsTable({ initialClientes }: ClientsTableProps) {
               <TableEmpty colSpan={5}>
                 <div className="flex flex-col items-center gap-2 py-6 text-center">
                   <Users className="h-8 w-8 text-muted-foreground/60" />
-                  <p className="text-sm font-medium">
+                  <p className="text-sm font-medium text-foreground">
                     {initialClientes.length === 0
                       ? "Aún no tienes clientes"
                       : "Ningún cliente coincide con tu búsqueda"}
@@ -133,7 +133,9 @@ export function ClientsTable({ initialClientes }: ClientsTableProps) {
             ) : (
               filtered.map((c) => (
                 <TableRow key={c.id}>
-                  <TableCell className="font-medium">{c.nombre}</TableCell>
+                  <TableCell className="font-medium text-foreground">
+                    {c.nombre}
+                  </TableCell>
                   <TableCell className="hidden sm:table-cell text-muted-foreground">
                     {c.email || "—"}
                   </TableCell>
@@ -144,12 +146,11 @@ export function ClientsTable({ initialClientes }: ClientsTableProps) {
                     {c.notas || "—"}
                   </TableCell>
                   <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1">
+                    <div className="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover/row:opacity-100">
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
-                        className="h-8 w-8"
+                        size="icon-sm"
                         aria-label={`Editar a ${c.nombre}`}
                         onClick={() => openEdit(c)}
                       >
@@ -163,6 +164,13 @@ export function ClientsTable({ initialClientes }: ClientsTableProps) {
             )}
           </TableBody>
         </Table>
+        {filtered.length > 0 ? (
+          <div className="flex items-center justify-between border-t border-border px-6 py-4 text-label-sm text-muted-foreground font-label-sm">
+            <span>
+              Mostrando {filtered.length} de {initialClientes.length} clientes
+            </span>
+          </div>
+        ) : null}
       </div>
 
       <ClientFormDialog

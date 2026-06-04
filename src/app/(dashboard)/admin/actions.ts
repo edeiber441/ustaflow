@@ -1,12 +1,13 @@
 "use server"
 
-import { randomBytes } from "crypto"
 import { revalidatePath } from "next/cache"
 import { isAdmin } from "@/lib/auth/roles"
 import { endDateForPeriod } from "@/lib/auth/membership"
+import { generatePassword } from "@/lib/auth/password"
 import { createAdminClient } from "@/lib/supabase/admin"
 import {
   createUserSchema,
+  editUserSchema,
   updateMembershipSchema,
 } from "@/lib/validators/admin"
 import type { Profile } from "@/types/database"
@@ -20,6 +21,9 @@ export type AdminActionResult = {
 export type AdminUser = {
   id: string
   email: string
+  fullName: string | null
+  role: "owner" | "worker" | "superadmin" | null
+  tenantId: string | null
   businessName: string | null
   isAdmin: boolean
   isActive: boolean
@@ -41,17 +45,6 @@ async function assertAdmin() {
   }
 }
 
-function generatePassword(length = 14): string {
-  // 14 chars alfanuméricos sin caracteres ambiguos (sin 0/O, 1/l/I)
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
-  const bytes = randomBytes(length)
-  let out = ""
-  for (let i = 0; i < length; i++) {
-    out += alphabet[bytes[i] % alphabet.length]
-  }
-  return out
-}
-
 function mapUser(u: {
   id: string
   email?: string
@@ -63,6 +56,9 @@ function mapUser(u: {
   return {
     id: u.id,
     email: u.email ?? "(sin email)",
+    fullName: (profile?.full_name as string | null | undefined) ?? null,
+    role: (profile?.role as AdminUser["role"]) ?? null,
+    tenantId: (profile?.tenant_id as string | null | undefined) ?? null,
     businessName:
       (profile?.business_name as string | null | undefined) ??
       ((u.user_metadata?.business_name as string | undefined) ?? null),
@@ -246,6 +242,99 @@ export async function resetUserPasswordAction(
   return { ok: true, message: "Contraseña restablecida.", password }
 }
 
+/**
+ * Envía un email de recuperación de contraseña al usuario usando el sistema
+ * de Supabase. El usuario recibe un link de Supabase que le permite definir
+ * una nueva contraseña. Si no hay SMTP configurado en Supabase, este método
+ * fallará con un mensaje descriptivo.
+ */
+export async function sendPasswordResetEmailAction(
+  userId: string
+): Promise<AdminActionResult> {
+  await assertAdmin()
+  const admin = createAdminClient()
+  const { data: target, error: getErr } =
+    await admin.auth.admin.getUserById(userId)
+  if (getErr || !target?.user?.email) {
+    return { ok: false, message: "Usuario sin email válido." }
+  }
+  const redirectTo =
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ||
+    (typeof process !== "undefined" ? "" : "")
+  const { error } = await admin.auth.resetPasswordForEmail(
+    target.user.email,
+    redirectTo ? { redirectTo: `${redirectTo}/login` } : undefined
+  )
+  if (error) {
+    return { ok: false, message: error.message }
+  }
+  revalidatePath("/admin/usuarios")
+  return {
+    ok: true,
+    message: `Email de recuperación enviado a ${target.user.email}.`,
+  }
+}
+
+/**
+ * Edita los datos editables de un usuario: nombre, email, rol y estado activo.
+ *  - `email` se actualiza tanto en auth.users (requerido para login) como en
+ *    profiles (legacy) si existe.
+ *  - `role` se persiste en profiles.role.
+ *  - `isActive` controla profiles.is_active.
+ *  - `fullName` se persiste en profiles.full_name.
+ */
+export async function editUserAction(
+  userId: string,
+  formData: FormData
+): Promise<AdminActionResult> {
+  await assertAdmin()
+  const parsed = editUserSchema.safeParse({
+    fullName: formData.get("fullName") || undefined,
+    email: formData.get("email"),
+    role: formData.get("role"),
+    isActive: formData.get("isActive") === "true",
+  })
+  if (!parsed.success) {
+    return {
+      ok: false,
+      fieldErrors: parsed.error.flatten().fieldErrors,
+    }
+  }
+  const admin = createAdminClient()
+  const { data: target, error: getErr } =
+    await admin.auth.admin.getUserById(userId)
+  if (getErr || !target?.user) {
+    return { ok: false, message: "Usuario no encontrado." }
+  }
+
+  // 1) Actualizar auth (email)
+  if (parsed.data.email !== target.user.email) {
+    const { error: emailErr } = await admin.auth.admin.updateUserById(userId, {
+      email: parsed.data.email,
+    })
+    if (emailErr) {
+      return { ok: false, message: emailErr.message }
+    }
+  }
+
+  // 2) Actualizar profiles (full_name, role, is_active)
+  const { error: profileErr } = await admin
+    .from("profiles")
+    .update({
+      full_name: parsed.data.fullName || null,
+      role: parsed.data.role,
+      is_active: parsed.data.isActive,
+    })
+    .eq("user_id", userId)
+  if (profileErr) {
+    return { ok: false, message: profileErr.message }
+  }
+
+  revalidatePath("/admin/usuarios")
+  revalidatePath("/admin/owners")
+  return { ok: true, message: "Usuario actualizado." }
+}
+
 export async function deleteClientUserAction(
   userId: string,
   confirmEmail: string
@@ -325,4 +414,185 @@ export async function regenerateBookingTokenAction(
   }
   revalidatePath("/admin/usuarios")
   return { ok: true, token: newToken }
+}
+
+// ----------------------------------------------------------------------------
+// Sección "Negocios" (Owners): listar tenants con su equipo
+// ----------------------------------------------------------------------------
+
+export type AdminTenantSummary = {
+  id: string
+  ownerUserId: string
+  ownerEmail: string
+  ownerFullName: string | null
+  businessName: string | null
+  logoUrl: string | null
+  brandColor: string | null
+  membershipPeriod: string | null
+  membershipEndDate: string | null
+  isActive: boolean
+  memberCount: number
+  createdAt: string
+}
+
+export type AdminTenantMember = {
+  id: string
+  userId: string | null
+  fullName: string
+  email: string | null
+  role: "owner" | "worker" | "superadmin" | null
+  isActive: boolean
+  lastSignInAt: string | null
+}
+
+export type AdminTenantDetail = AdminTenantSummary & {
+  ownerJoinedAt: string | null
+  members: AdminTenantMember[]
+}
+
+/** Lista todos los tenants (negocios) con un resumen del equipo. */
+export async function listTenantsAction(): Promise<AdminTenantSummary[]> {
+  await assertAdmin()
+  const admin = createAdminClient()
+  const { data: tenants, error } = await admin
+    .from("tenants")
+    .select(
+      "id, owner_id, business_name, logo_url, brand_color, membership_period, membership_end_date, is_active, created_at",
+    )
+    .order("created_at", { ascending: false })
+  if (error) {
+    console.error("listTenantsAction", error)
+    return []
+  }
+  const tList = tenants ?? []
+  if (tList.length === 0) return []
+
+  // Traer todos los perfiles de los tenants en una sola query
+  const tenantIds = tList.map((t) => t.id)
+  const { data: profiles } = await admin
+    .from("profiles")
+    .select("user_id, tenant_id, full_name, role, is_active, created_at")
+    .in("tenant_id", tenantIds)
+  const allProfiles = (profiles ?? []) as Array<{
+    user_id: string
+    tenant_id: string | null
+    full_name: string | null
+    role: string | null
+    is_active: boolean | null
+    created_at: string
+  }>
+
+  // Auth metadata de los owners (para email)
+  const ownerIds = tList.map((t) => t.owner_id)
+  const { data: usersData } = await admin.auth.admin.listUsers({ perPage: 200 })
+  const userMap = new Map<string, { email: string | null; lastSignInAt: string | null }>()
+  ;(usersData?.users ?? []).forEach((u) => {
+    if (ownerIds.includes(u.id)) {
+      userMap.set(u.id, { email: u.email ?? null, lastSignInAt: u.last_sign_in_at ?? null })
+    }
+  })
+
+  return tList.map((t) => {
+    const members = allProfiles.filter((p) => p.tenant_id === t.id)
+    const ownerProfile = allProfiles.find((p) => p.user_id === t.owner_id)
+    const ownerInfo = userMap.get(t.owner_id)
+    return {
+      id: t.id,
+      ownerUserId: t.owner_id,
+      ownerEmail: ownerInfo?.email ?? "(sin email)",
+      ownerFullName: ownerProfile?.full_name ?? null,
+      businessName: t.business_name ?? null,
+      logoUrl: (t.logo_url as string | null) ?? null,
+      brandColor: (t.brand_color as string | null) ?? null,
+      membershipPeriod: (t.membership_period as string | null) ?? null,
+      membershipEndDate: (t.membership_end_date as string | null) ?? null,
+      isActive: (t.is_active as boolean) ?? true,
+      memberCount: members.length,
+      createdAt: t.created_at,
+    }
+  })
+}
+
+/** Detalle de un tenant: info + miembros (owner + workers). */
+export async function getTenantDetailAction(
+  tenantId: string
+): Promise<AdminTenantDetail | null> {
+  await assertAdmin()
+  const admin = createAdminClient()
+  const { data: tenant, error } = await admin
+    .from("tenants")
+    .select(
+      "id, owner_id, business_name, logo_url, brand_color, membership_period, membership_end_date, is_active, created_at",
+    )
+    .eq("id", tenantId)
+    .maybeSingle()
+  if (error || !tenant) {
+    console.error("getTenantDetailAction", error)
+    return null
+  }
+
+  // Profiles de este tenant
+  const { data: profiles } = await admin
+    .from("profiles")
+    .select("user_id, full_name, role, is_active, created_at")
+    .eq("tenant_id", tenantId)
+  const profileList = (profiles ?? []) as Array<{
+    user_id: string
+    full_name: string | null
+    role: string | null
+    is_active: boolean | null
+    created_at: string
+  }>
+
+  // Auth data de todos los user_ids
+  const userIds = profileList.map((p) => p.user_id)
+  const userMap = new Map<string, { email: string | null; lastSignInAt: string | null }>()
+  await Promise.all(
+    userIds.map(async (uid) => {
+      const { data: u } = await admin.auth.admin.getUserById(uid)
+      userMap.set(uid, {
+        email: u?.user?.email ?? null,
+        lastSignInAt: u?.user?.last_sign_in_at ?? null,
+      })
+    }),
+  )
+
+  const members: AdminTenantMember[] = profileList.map((p) => {
+    const u = userMap.get(p.user_id)
+    return {
+      id: p.user_id,
+      userId: p.user_id,
+      fullName: p.full_name ?? u?.email?.split("@")[0] ?? "Sin nombre",
+      email: u?.email ?? null,
+      role: (p.role as AdminTenantMember["role"]) ?? null,
+      isActive: p.is_active ?? true,
+      lastSignInAt: u?.lastSignInAt ?? null,
+    }
+  })
+
+  // Ordenar: owner primero, luego workers alfabético
+  members.sort((a, b) => {
+    if (a.userId === tenant.owner_id) return -1
+    if (b.userId === tenant.owner_id) return 1
+    return a.fullName.localeCompare(b.fullName)
+  })
+
+  const ownerProfile = profileList.find((p) => p.user_id === tenant.owner_id)
+  const ownerInfo = userMap.get(tenant.owner_id)
+  return {
+    id: tenant.id,
+    ownerUserId: tenant.owner_id,
+    ownerEmail: ownerInfo?.email ?? "(sin email)",
+    ownerFullName: ownerProfile?.full_name ?? null,
+    businessName: tenant.business_name ?? null,
+    logoUrl: (tenant.logo_url as string | null) ?? null,
+    brandColor: (tenant.brand_color as string | null) ?? null,
+    membershipPeriod: (tenant.membership_period as string | null) ?? null,
+    membershipEndDate: (tenant.membership_end_date as string | null) ?? null,
+    isActive: (tenant.is_active as boolean) ?? true,
+    memberCount: members.length,
+    createdAt: tenant.created_at,
+    ownerJoinedAt: ownerProfile?.created_at ?? null,
+    members,
+  }
 }

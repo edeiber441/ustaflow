@@ -71,3 +71,22 @@ export const updateMembershipSchema = z
   )
 
 export type UpdateMembershipInput = z.infer<typeof updateMembershipSchema>
+
+export const editUserSchema = z.object({
+  fullName: z
+    .string()
+    .trim()
+    .max(120, "Máximo 120 caracteres")
+    .optional()
+    .or(z.literal("")),
+  email: z
+    .string()
+    .trim()
+    .min(1, "El email es obligatorio")
+    .toLowerCase()
+    .email("Email inválido"),
+  role: z.enum(["owner", "worker", "superadmin"]),
+  isActive: z.boolean(),
+})
+
+export type EditUserInput = z.infer<typeof editUserSchema>

@@ -1,7 +1,9 @@
 "use client"
 
 import { format } from "date-fns"
+import { Scissors, User } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { getCitaColor } from "@/lib/calendar/cita-color"
 import type { Cita } from "@/types/database"
 
 interface AppointmentBlockProps {
@@ -9,15 +11,12 @@ interface AppointmentBlockProps {
   top: number
   height: number
   clienteNombre?: string
+  /** Nombre del colaborador asignado a la cita (resuelto en el padre). */
+  trabajadorNombre?: string
+  /** Nombre del servicio de la cita (resuelto en el padre). */
+  servicioNombre?: string
   onClick: () => void
 }
-
-const STATUS_STYLES = {
-  agendada: "border-foreground/40 bg-foreground/10 text-foreground hover:bg-foreground/20",
-  completada: "border-emerald-500/40 bg-emerald-500/10 text-emerald-900 hover:bg-emerald-500/20 dark:text-emerald-200",
-  cancelada: "border-muted-foreground/30 bg-muted text-muted-foreground line-through opacity-70",
-  no_asistio: "border-amber-500/40 bg-amber-500/10 text-amber-900 hover:bg-amber-500/20 dark:text-amber-200",
-} as const
 
 const STATUS_LABELS = {
   agendada: "Agendada",
@@ -35,34 +34,85 @@ export function AppointmentBlock({
   top,
   height,
   clienteNombre,
+  trabajadorNombre,
+  servicioNombre,
   onClick,
 }: AppointmentBlockProps) {
-  const style = STATUS_STYLES[cita.estado]
+  const palette = getCitaColor(cita)
   const label = STATUS_LABELS[cita.estado]
   const time = `${formatTime(cita.fecha_hora_inicio)}–${formatTime(cita.fecha_hora_fin)}`
+
+  const ariaParts = [label, time]
+  if (clienteNombre) ariaParts.push(`cliente ${clienteNombre}`)
+  if (servicioNombre) ariaParts.push(servicioNombre)
+  if (trabajadorNombre) ariaParts.push(`colaborador ${trabajadorNombre}`)
+
+  // Tamaños de texto según altura: priorizar legibilidad de cliente + servicio.
+  // - height >= 60: muestra cliente y servicio
+  // - height >= 36: muestra cliente (servicio truncado como hint)
+  // - height < 36: solo cliente (modo "badge")
+  const showServicio = height >= 60 && Boolean(servicioNombre)
+  const showTrabajador = height >= 60 && Boolean(trabajadorNombre)
+  const compact = height < 50
 
   return (
     <button
       type="button"
       onClick={onClick}
       className={cn(
-        "absolute left-1 right-1 z-20 overflow-hidden rounded-md border-l-4 border bg-card px-2 py-1 text-left text-xs shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        style
+        "absolute left-1 right-1 z-20 overflow-hidden rounded-md border-l-4 border bg-card px-2 text-left text-xs shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary",
+        palette.bg,
+        palette.border,
+        palette.text,
+        "hover:brightness-95",
       )}
       style={{ top, height }}
-      aria-label={`${label} ${time}${clienteNombre ? ` con ${clienteNombre}` : ""}`}
+      aria-label={ariaParts.join(" · ")}
+      title={ariaParts.join(" · ")}
     >
-      <div className="flex items-start justify-between gap-1">
-        <span className="font-mono font-medium tabular-nums">{time}</span>
+      <div className="flex items-center justify-between gap-1">
+        <span
+          className={cn(
+            "font-mono font-medium tabular-nums leading-tight",
+            compact ? "text-[10px]" : "text-[11px]"
+          )}
+        >
+          {time}
+        </span>
+        <span
+          className={cn("h-1.5 w-1.5 shrink-0 rounded-full", palette.dot)}
+          aria-hidden
+        />
       </div>
-      {clienteNombre ? (
-        <div className="truncate font-medium">{clienteNombre}</div>
-      ) : (
-        <div className="truncate italic text-muted-foreground">Sin cliente</div>
-      )}
-      {height > 60 ? (
-        <div className="mt-0.5 text-[10px] uppercase tracking-wide opacity-70">
-          {label}
+      <div
+        className={cn(
+          "mt-0.5 flex items-center gap-1 font-semibold leading-tight",
+          compact ? "text-[11px]" : "text-xs"
+        )}
+      >
+        <User className="h-3 w-3 shrink-0 opacity-60" />
+        <span className="truncate">
+          {clienteNombre || (
+            <span className="italic font-normal text-muted-foreground">
+              Sin cliente
+            </span>
+          )}
+        </span>
+      </div>
+      {showServicio ? (
+        <div
+          className={cn(
+            "mt-0.5 flex items-center gap-1 truncate leading-tight text-muted-foreground",
+            showTrabajador ? "text-[10px]" : "text-[11px]"
+          )}
+        >
+          <Scissors className="h-2.5 w-2.5 shrink-0 opacity-70" />
+          <span className="truncate">{servicioNombre}</span>
+        </div>
+      ) : null}
+      {showTrabajador ? (
+        <div className="truncate text-[10px] leading-tight text-muted-foreground/80">
+          {trabajadorNombre}
         </div>
       ) : null}
     </button>

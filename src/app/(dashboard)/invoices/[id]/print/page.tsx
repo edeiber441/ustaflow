@@ -26,19 +26,15 @@ interface PageProps {
 }
 
 const ESTADO_LABEL: Record<EstadoFactura, string> = {
-  borrador: "Borrador",
   emitida: "Emitida",
   pagada: "Pagada",
-  vencida: "Vencida",
-  anulada: "Anulada",
+  no_pagada: "No pagada",
 }
 
 const ESTADO_CLASS: Record<EstadoFactura, string> = {
-  borrador: "border-muted-foreground/30 bg-muted text-muted-foreground",
   emitida: "border-foreground/30 bg-foreground/10 text-foreground",
   pagada: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  vencida: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-  anulada: "border-muted-foreground/30 bg-muted text-muted-foreground line-through",
+  no_pagada: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
 }
 
 function formatDate(iso: string): string {
@@ -92,11 +88,6 @@ export default async function PrintInvoicePage({ params }: PageProps) {
             <p className="mt-2 text-xs text-muted-foreground">
               Emisión: {formatDate(factura.fecha_emision)}
             </p>
-            {factura.fecha_vencimiento ? (
-              <p className="text-xs text-muted-foreground">
-                Vencimiento: {formatDate(factura.fecha_vencimiento)}
-              </p>
-            ) : null}
           </div>
         </header>
 
@@ -161,20 +152,6 @@ export default async function PrintInvoicePage({ params }: PageProps) {
 
         <section className="mt-6 flex justify-end">
           <dl className="w-full max-w-xs space-y-2 text-sm">
-            <div className="flex items-center justify-between">
-              <dt className="text-muted-foreground">Subtotal</dt>
-              <dd className="font-mono tabular-nums">
-                {formatCOP(Number(factura.subtotal))}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between">
-              <dt className="text-muted-foreground">
-                Impuesto ({Number(factura.tasa_impuesto)}%)
-              </dt>
-              <dd className="font-mono tabular-nums">
-                {formatCOP(Number(factura.impuestos))}
-              </dd>
-            </div>
             <div className="flex items-center justify-between border-t pt-2 text-base font-semibold">
               <dt>Total</dt>
               <dd className="font-mono tabular-nums">

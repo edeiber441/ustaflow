@@ -1,10 +1,12 @@
 import { z } from "zod"
 
 /**
- * Validador de citas.
+ * Validador de citas (FASE 5 — multi-tenant + RBAC).
  * - fecha: YYYY-MM-DD
  * - horaInicio / horaFin: HH:MM (24h)
  * - clienteId: opcional (citas sin cliente asignado)
+ * - trabajadorId: OBLIGATORIO (lo requiere el trigger de overlap)
+ * - servicioId: OBLIGATORIO (define duración y precio por defecto)
  */
 export const citaSchema = z
   .object({
@@ -23,7 +25,23 @@ export const citaSchema = z
       .optional()
       .refine(
         (v) => !v || z.string().uuid().safeParse(v).success,
-        "Cliente inválido"
+        "Cliente inválido",
+      ),
+    trabajadorId: z
+      .string()
+      .trim()
+      .min(1, "Selecciona un colaborador")
+      .refine(
+        (v) => z.string().uuid().safeParse(v).success,
+        "Colaborador inválido",
+      ),
+    servicioId: z
+      .string()
+      .trim()
+      .min(1, "Selecciona un servicio")
+      .refine(
+        (v) => z.string().uuid().safeParse(v).success,
+        "Servicio inválido",
       ),
     estado: z.enum(["agendada", "completada", "cancelada", "no_asistio"]),
     titulo: z.string().trim().max(120, "Máximo 120 caracteres").optional(),
@@ -34,7 +52,7 @@ export const citaSchema = z
     {
       message: "La hora de fin debe ser posterior a la de inicio",
       path: ["horaFin"],
-    }
+    },
   )
 
 export type CitaInput = z.infer<typeof citaSchema>
@@ -45,6 +63,8 @@ export function normalizeCita(data: CitaInput): {
   horaInicio: string
   horaFin: string
   clienteId: string | null
+  trabajadorId: string
+  servicioId: string
   estado: CitaInput["estado"]
   titulo: string | null
   notas: string | null
@@ -54,6 +74,8 @@ export function normalizeCita(data: CitaInput): {
     horaInicio: data.horaInicio,
     horaFin: data.horaFin,
     clienteId: data.clienteId && data.clienteId.length > 0 ? data.clienteId : null,
+    trabajadorId: data.trabajadorId,
+    servicioId: data.servicioId,
     estado: data.estado,
     titulo: data.titulo && data.titulo.length > 0 ? data.titulo : null,
     notas: data.notas && data.notas.length > 0 ? data.notas : null,

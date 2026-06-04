@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
-import { getCurrentUser } from "@/lib/supabase/user"
+import { requirePermission, requirePermissionForWrite } from "@/lib/auth/roles"
 import {
   facturaSchema,
   normalizeFactura,
@@ -32,13 +32,25 @@ function fieldErrorsFromZod(error: unknown): Record<string, string[]> {
   return {}
 }
 
+/** Traduce los errores del trigger de stock (P0001 "STOCK:") a un mensaje legible. */
+function stockErrorMessage(error: { code?: string; message?: string }): string | null {
+  if (error.code === "P0001" && (error.message ?? "").startsWith("STOCK:")) {
+    return "Stock insuficiente para alguno de los productos facturados. Revisa el inventario."
+  }
+  return null
+}
+
 export type FacturaConLineas = Factura & { lineas: FacturaLinea[] }
 
 export async function listFacturasAction(): Promise<Factura[]> {
+  const session = await requirePermission("invoices")
+  const tenantId = session.tenantId
+  if (!tenantId) return []
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("facturas")
     .select("*")
+    .eq("tenant_id", tenantId)
     .order("fecha_emision", { ascending: false })
   if (error) {
     console.error("listFacturasAction:", error)
@@ -50,11 +62,15 @@ export async function listFacturasAction(): Promise<Factura[]> {
 export async function getFacturaConLineasAction(
   id: string
 ): Promise<FacturaConLineas | null> {
+  const session = await requirePermission("invoices")
+  const tenantId = session.tenantId
+  if (!tenantId) return null
   const supabase = await createClient()
   const { data: factura, error: fErr } = await supabase
     .from("facturas")
     .select("*")
     .eq("id", id)
+    .eq("tenant_id", tenantId)
     .maybeSingle()
   if (fErr || !factura) return null
 
@@ -71,22 +87,39 @@ export async function getFacturaConLineasAction(
 }
 
 export async function listClientesForFacturaAction(): Promise<Cliente[]> {
+  const session = await requirePermission("invoices")
+  const tenantId = session.tenantId
+  if (!tenantId) return []
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("clientes")
     .select("*")
+    .eq("tenant_id", tenantId)
     .order("nombre", { ascending: true })
   if (error) return []
   return (data ?? []) as Cliente[]
 }
 
-/** Genera el siguiente número de factura para el usuario actual: FAC-00001, FAC-00002… */
+/**
+ * Genera el siguiente número de factura del tenant (FAC-00001, FAC-00002…).
+ * Usa el RPC atómico `next_factura_numero` si existe (post-migración 006).
+ * Si no, cae al método count+1 (legado), suficiente para single-user.
+ */
 async function nextInvoiceNumber(
-  supabase: ReturnType<typeof createClient> extends Promise<infer T> ? T : never
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  tenantId: string
 ): Promise<string> {
+  const { data: rpcData, error: rpcErr } = await supabase.rpc(
+    "next_factura_numero",
+    { p_tenant: tenantId }
+  )
+  if (!rpcErr && typeof rpcData === "string" && rpcData.length > 0) {
+    return rpcData
+  }
   const { count, error } = await supabase
     .from("facturas")
     .select("*", { count: "exact", head: true })
+    .eq("tenant_id", tenantId)
   if (error) {
     console.error("nextInvoiceNumber count:", error)
   }
@@ -94,13 +127,25 @@ async function nextInvoiceNumber(
   return `FAC-${String(n).padStart(5, "0")}`
 }
 
+/**
+ * Si el usuario actual es Worker, fuerza el estado a 'emitida'.
+ * Esto blindea el form incluso si alguien manipula el HTML.
+ */
+function estadoForSession(
+  requested: "emitida" | "pagada" | "no_pagada",
+  session: { role: string; isSuperAdmin: boolean }
+): "emitida" | "pagada" | "no_pagada" {
+  if (session.isSuperAdmin || session.role === "owner") return requested
+  return "emitida"
+}
+
 export async function createFacturaAction(
   formData: FormData
 ): Promise<ActionResult & { id?: string }> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requirePermissionForWrite("invoices")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
 
-  // Las líneas vienen como JSON string en formData bajo "lineas"
   const lineasJson = formData.get("lineas") as string | null
   let lineasParsed: unknown = []
   if (lineasJson) {
@@ -118,21 +163,20 @@ export async function createFacturaAction(
   }
 
   const data = normalizeFactura(parsed.data)
+  const estado = estadoForSession(data.estado, session)
   const supabase = await createClient()
-  const numero = await nextInvoiceNumber(supabase)
+  const numero = await nextInvoiceNumber(supabase, tenantId)
 
   const { data: created, error } = await supabase
     .from("facturas")
     .insert({
-      user_id: user.id,
+      tenant_id: tenantId,
+      user_id: session.userId,
       cliente_id: data.cliente_id,
       numero,
       fecha_emision: data.fecha_emision,
-      fecha_vencimiento: data.fecha_vencimiento,
-      estado: data.estado,
+      estado,
       subtotal: data.subtotal,
-      tasa_impuesto: data.tasa_impuesto,
-      impuestos: data.impuestos,
       total: data.total,
       notas: data.notas,
     })
@@ -140,8 +184,6 @@ export async function createFacturaAction(
     .single()
 
   if (error || !created) {
-    // Si la unique constraint (user_id, numero) salta por carrera,
-    // devolvemos un mensaje claro
     if (error?.code === "23505") {
       return { ok: false, message: "Conflicto de numeración, intenta de nuevo." }
     }
@@ -155,6 +197,10 @@ export async function createFacturaAction(
         data.lineas.map((l) => ({
           ...(l.id ? { id: l.id } : {}),
           factura_id: created.id,
+          tipo: l.tipo,
+          producto_id: l.producto_id,
+          servicio_id: l.servicio_id,
+          trabajador_id: l.trabajador_id,
           descripcion: l.descripcion,
           cantidad: l.cantidad,
           precio_unitario: l.precio_unitario,
@@ -163,9 +209,14 @@ export async function createFacturaAction(
         }))
       )
     if (lineasErr) {
-      // rollback: borrar la factura creada
+      const stockMsg = stockErrorMessage(lineasErr as { code?: string; message?: string })
       await supabase.from("facturas").delete().eq("id", created.id)
-      return { ok: false, message: `Cabecera creada pero fallaron las líneas: ${lineasErr.message}` }
+      return {
+        ok: false,
+        message:
+          stockMsg ??
+          `Cabecera creada pero fallaron las líneas: ${lineasErr.message}`,
+      }
     }
   }
 
@@ -177,8 +228,9 @@ export async function updateFacturaAction(
   id: string,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requirePermissionForWrite("invoices")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
 
   const lineasJson = formData.get("lineas") as string | null
   let lineasParsed: unknown = []
@@ -197,31 +249,26 @@ export async function updateFacturaAction(
   }
 
   const data = normalizeFactura(parsed.data)
+  const estado = estadoForSession(data.estado, session)
   const supabase = await createClient()
 
-  // Actualizar cabecera
   const { error } = await supabase
     .from("facturas")
     .update({
       cliente_id: data.cliente_id,
       fecha_emision: data.fecha_emision,
-      fecha_vencimiento: data.fecha_vencimiento,
-      estado: data.estado,
+      estado,
       subtotal: data.subtotal,
-      tasa_impuesto: data.tasa_impuesto,
-      impuestos: data.impuestos,
       total: data.total,
       notas: data.notas,
     })
     .eq("id", id)
-    .eq("user_id", user.id)
+    .eq("tenant_id", tenantId)
 
   if (error) {
     return { ok: false, message: error.message }
   }
 
-  // Estrategia simple: borrar todas las líneas y reinsertar (cascade por FK)
-  // El número de líneas es pequeño así que es aceptable.
   const { error: delErr } = await supabase
     .from("factura_lineas")
     .delete()
@@ -236,6 +283,10 @@ export async function updateFacturaAction(
       .insert(
         data.lineas.map((l) => ({
           factura_id: id,
+          tipo: l.tipo,
+          producto_id: l.producto_id,
+          servicio_id: l.servicio_id,
+          trabajador_id: l.trabajador_id,
           descripcion: l.descripcion,
           cantidad: l.cantidad,
           precio_unitario: l.precio_unitario,
@@ -244,7 +295,11 @@ export async function updateFacturaAction(
         }))
       )
     if (insErr) {
-      return { ok: false, message: `Falló la reinserción de líneas: ${insErr.message}` }
+      const stockMsg = stockErrorMessage(insErr as { code?: string; message?: string })
+      return {
+        ok: false,
+        message: stockMsg ?? `Falló la reinserción de líneas: ${insErr.message}`,
+      }
     }
   }
 
@@ -254,15 +309,16 @@ export async function updateFacturaAction(
 }
 
 export async function deleteFacturaAction(id: string): Promise<ActionResult> {
-  const user = await getCurrentUser()
-  if (!user) return { ok: false, message: "No autenticado." }
+  const session = await requirePermissionForWrite("invoices")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
 
   const supabase = await createClient()
   const { error } = await supabase
     .from("facturas")
     .delete()
     .eq("id", id)
-    .eq("user_id", user.id)
+    .eq("tenant_id", tenantId)
   if (error) {
     return { ok: false, message: error.message }
   }
@@ -273,30 +329,36 @@ export async function deleteFacturaAction(id: string): Promise<ActionResult> {
 export type FacturasSummary = {
   totalEmitido: number
   totalPagado: number
-  totalVencido: number
+  totalNoPagado: number
   count: number
 }
 
 export async function getFacturasSummaryAction(): Promise<FacturasSummary> {
+  const session = await requirePermission("invoices")
+  const tenantId = session.tenantId
+  if (!tenantId) return { totalEmitido: 0, totalPagado: 0, totalNoPagado: 0, count: 0 }
   const supabase = await createClient()
-  const { data, error } = await supabase.from("facturas").select("estado, total")
+  const { data, error } = await supabase
+    .from("facturas")
+    .select("estado, total")
+    .eq("tenant_id", tenantId)
   if (error) {
     console.error("getFacturasSummaryAction:", error)
-    return { totalEmitido: 0, totalPagado: 0, totalVencido: 0, count: 0 }
+    return { totalEmitido: 0, totalPagado: 0, totalNoPagado: 0, count: 0 }
   }
   let totalEmitido = 0
   let totalPagado = 0
-  let totalVencido = 0
+  let totalNoPagado = 0
   for (const f of data ?? []) {
     const t = Number(f.total)
-    if (f.estado === "emitida" || f.estado === "vencida") totalEmitido += t
-    if (f.estado === "pagada") totalPagado += t
-    if (f.estado === "vencida") totalVencido += t
+    if (f.estado === "emitida") totalEmitido += t
+    else if (f.estado === "pagada") totalPagado += t
+    else if (f.estado === "no_pagada") totalNoPagado += t
   }
   return {
     totalEmitido,
     totalPagado,
-    totalVencido,
+    totalNoPagado,
     count: (data ?? []).length,
   }
 }

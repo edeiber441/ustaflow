@@ -1,6 +1,7 @@
 import { PageHeader } from "@/components/shared/page-header"
 import { InvoicesTable } from "@/components/invoices/invoices-table"
 import { InvoicesSummary } from "@/components/invoices/invoices-summary"
+import { requirePermission } from "@/lib/auth/roles"
 import {
   getFacturasSummaryAction,
   listClientesForFacturaAction,
@@ -8,6 +9,7 @@ import {
 } from "./actions"
 
 export default async function InvoicesPage() {
+  await requirePermission("invoices")
   const [facturas, clientes, summary] = await Promise.all([
     listFacturasAction(),
     listClientesForFacturaAction(),

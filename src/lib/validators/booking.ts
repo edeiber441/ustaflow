@@ -1,6 +1,9 @@
 import { z } from "zod"
 
-/** Validador del formulario público de reserva (sin auth). */
+/**
+ * Validador del formulario público de reserva (sin auth).
+ * - servicioId / trabajadorId: obligatorios (lo requiere el trigger de overlap).
+ */
 export const publicBookingSchema = z
   .object({
     nombre: z
@@ -20,6 +23,22 @@ export const publicBookingSchema = z
       .max(40, "Máximo 40 caracteres")
       .optional()
       .or(z.literal("")),
+    servicioId: z
+      .string()
+      .trim()
+      .min(1, "Selecciona un servicio")
+      .refine(
+        (v) => z.string().uuid().safeParse(v).success,
+        "Servicio inválido",
+      ),
+    trabajadorId: z
+      .string()
+      .trim()
+      .min(1, "Selecciona un colaborador")
+      .refine(
+        (v) => z.string().uuid().safeParse(v).success,
+        "Colaborador inválido",
+      ),
     fecha: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida"),
@@ -28,7 +47,9 @@ export const publicBookingSchema = z
       .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Hora de inicio inválida (HH:MM)"),
     horaFin: z
       .string()
-      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Hora de fin inválida (HH:MM)"),
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Hora de fin inválida (HH:MM)")
+      .optional()
+      .or(z.literal("")),
     notas: z
       .string()
       .trim()
@@ -47,11 +68,7 @@ export const publicBookingSchema = z
     {
       message: "La fecha no puede ser en el pasado",
       path: ["fecha"],
-    }
+    },
   )
-  .refine((data) => data.horaFin > data.horaInicio, {
-    message: "La hora de fin debe ser posterior a la de inicio",
-    path: ["horaFin"],
-  })
 
 export type PublicBookingInput = z.infer<typeof publicBookingSchema>

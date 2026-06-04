@@ -1,6 +1,11 @@
 import { startOfMonth } from "date-fns"
+import { Lock } from "lucide-react"
 import { PageHeader } from "@/components/shared/page-header"
 import { FinanceView } from "@/components/finances/finance-view"
+import { getSession, isOwner } from "@/lib/auth/roles"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import type { PeriodRange } from "@/components/shared/period-toolbar"
+import { listProductosAction } from "../inventory/actions"
 import {
   getMonthlyTrendAction,
   getMonthSummaryAction,
@@ -8,29 +13,58 @@ import {
 } from "./actions"
 
 export default async function FinancesPage() {
-  const month = startOfMonth(new Date())
-  const fromISO = month.toISOString().slice(0, 10)
-  const to = new Date(month)
-  to.setMonth(to.getMonth() + 1)
-  const toISO = to.toISOString().slice(0, 10)
+  const session = await getSession()
+  // Bloqueo duro: Workers NO pueden entrar a Finanzas. Mostramos un panel
+  // limpio en lugar de un error de servidor. La RLS en la DB ya impide
+  // que un Worker lea/escriba en la tabla.
+  if (!session || !(await isOwner())) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Finanzas"
+          description="Solo el propietario del negocio puede ver las finanzas."
+        />
+        <Card className="border-dashed bg-muted/30">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Lock className="h-4 w-4" />
+              Acceso restringido
+            </CardTitle>
+            <CardDescription>
+              Esta sección muestra los ingresos, gastos y la ganancia neta real
+              del negocio. Está reservada al propietario.
+            </CardDescription>
+          </CardHeader>
+          <CardContent />
+        </Card>
+      </div>
+    )
+  }
 
-  const [movimientos, summary, trend] = await Promise.all([
-    listMovimientosAction(fromISO, toISO),
-    getMonthSummaryAction(fromISO, toISO),
+  const from = startOfMonth(new Date())
+  const to = new Date(from)
+  to.setMonth(to.getMonth() + 1)
+  const range: PeriodRange = { from, to, preset: "month", anchor: from }
+
+  const [movimientos, summary, trend, productos] = await Promise.all([
+    listMovimientosAction(from.toISOString().slice(0, 10), to.toISOString().slice(0, 10)),
+    getMonthSummaryAction(from.toISOString().slice(0, 10), to.toISOString().slice(0, 10)),
     getMonthlyTrendAction(6),
+    listProductosAction(),
   ])
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Finanzas"
-        description="Registra ingresos y gastos. Visualiza el balance del mes."
+        description="Ingresos, gastos y ganancia neta. Los ingresos se generan automáticamente al cobrar facturas."
       />
       <FinanceView
-        initialMonthISO={month.toISOString()}
+        initialRange={range}
         initialMovimientos={movimientos}
         initialSummary={summary}
         initialTrend={trend}
+        initialProductos={productos}
       />
     </div>
   )

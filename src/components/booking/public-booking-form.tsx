@@ -1,7 +1,7 @@
 "use client"
 
-import { useState, useTransition } from "react"
-import { useForm } from "react-hook-form"
+import { useEffect, useState, useTransition } from "react"
+import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { addDays, format, startOfDay } from "date-fns"
 import { CheckCircle2, Loader2 } from "lucide-react"
@@ -18,13 +18,47 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { publicBookingSchema, type PublicBookingInput } from "@/lib/validators/booking"
 import { publicBookingAction, type PublicBookingResult } from "@/app/reservar/[token]/actions"
 
+interface PublicBookingServicio {
+  id: string
+  nombre: string
+  duracion_min: number | null
+  precio: number
+}
+
+interface PublicBookingTrabajador {
+  id: string
+  nombre: string
+}
+
+function addMinutesToHHMM(hhmm: string, minutes: number): string | null {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm)
+  if (!m) return null
+  const total =
+    parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + minutes
+  const wrapped = ((total % 1440) + 1440) % 1440
+  const h = Math.floor(wrapped / 60)
+    .toString()
+    .padStart(2, "0")
+  const mm = (wrapped % 60).toString().padStart(2, "0")
+  return `${h}:${mm}`
+}
+
 interface PublicBookingFormProps {
   token: string
   businessName: string
+  servicios: PublicBookingServicio[]
+  trabajadores: PublicBookingTrabajador[]
 }
 
 function todayISO(): string {
@@ -35,7 +69,12 @@ function minDateISO(daysAhead: number): string {
   return format(addDays(startOfDay(new Date()), daysAhead), "yyyy-MM-dd")
 }
 
-export function PublicBookingForm({ token, businessName }: PublicBookingFormProps) {
+export function PublicBookingForm({
+  token,
+  businessName,
+  servicios,
+  trabajadores,
+}: PublicBookingFormProps) {
   const [isPending, startTransition] = useTransition()
   const [serverError, setServerError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
@@ -46,6 +85,8 @@ export function PublicBookingForm({ token, businessName }: PublicBookingFormProp
       nombre: "",
       email: "",
       telefono: "",
+      servicioId: "",
+      trabajadorId: "",
       fecha: "",
       horaInicio: "09:00",
       horaFin: "10:00",
@@ -53,15 +94,50 @@ export function PublicBookingForm({ token, businessName }: PublicBookingFormProp
     },
   })
 
+  /**
+   * Si el servicio tiene `duracion_min`, calculamos la hora de fin y la
+   * mostramos. Si NO tiene duración, el cliente solo elige hora de llegada
+   * y la cita se guarda con la misma hora de inicio y fin (el negocio
+   * decide después cuánto tarda en su agenda interna).
+   */
+  const watchedServicioId = useWatch({
+    control: form.control,
+    name: "servicioId",
+  })
+  const watchedHoraInicio = useWatch({
+    control: form.control,
+    name: "horaInicio",
+  })
+
+  const servicioSeleccionado = servicios.find(
+    (x) => x.id === watchedServicioId,
+  )
+  const duracionMin = servicioSeleccionado?.duracion_min ?? null
+  const horaFinCalculada =
+    duracionMin && duracionMin > 0 && watchedHoraInicio
+      ? addMinutesToHHMM(watchedHoraInicio, duracionMin)
+      : null
+
+  // Mantener el form sincronizado para que el server action reciba horaFin.
+  // Si el servicio no tiene duración, horaFin = horaInicio (cita puntual).
+  useEffect(() => {
+    if (watchedHoraInicio) {
+      const next = horaFinCalculada ?? watchedHoraInicio
+      form.setValue("horaFin", next, { shouldValidate: false })
+    }
+  }, [horaFinCalculada, watchedHoraInicio, form])
+
   const onSubmit = (data: PublicBookingInput) => {
     setServerError(null)
     const fd = new FormData()
     fd.append("nombre", data.nombre)
     fd.append("email", data.email)
     if (data.telefono) fd.append("telefono", data.telefono)
+    fd.append("servicioId", data.servicioId)
+    fd.append("trabajadorId", data.trabajadorId)
     fd.append("fecha", data.fecha)
     fd.append("horaInicio", data.horaInicio)
-    fd.append("horaFin", data.horaFin)
+    if (data.horaFin) fd.append("horaFin", data.horaFin)
     if (data.notas) fd.append("notas", data.notas)
 
     startTransition(async () => {
@@ -123,7 +199,7 @@ export function PublicBookingForm({ token, businessName }: PublicBookingFormProp
                 <FormLabel>Tu nombre</FormLabel>
                 <FormControl>
                   <Input
-                    placeholder="María González"
+                    placeholder="Nombre completo"
                     autoComplete="name"
                     disabled={isPending}
                     {...field}
@@ -163,7 +239,7 @@ export function PublicBookingForm({ token, businessName }: PublicBookingFormProp
               <FormControl>
                 <Input
                   type="tel"
-                  placeholder="+57 300 000 0000"
+                  placeholder="+00 000 000 000"
                   autoComplete="tel"
                   disabled={isPending}
                   {...field}
@@ -174,6 +250,67 @@ export function PublicBookingForm({ token, businessName }: PublicBookingFormProp
             </FormItem>
           )}
         />
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormField
+            control={form.control}
+            name="servicioId"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Servicio</FormLabel>
+                <Select
+                  onValueChange={field.onChange}
+                  value={field.value || "__none__"}
+                  disabled={isPending}
+                >
+                  <FormControl>
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Selecciona un servicio" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {servicios.map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {s.nombre}
+                        {s.duracion_min ? ` · ${s.duracion_min} min` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="trabajadorId"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Me atenderá</FormLabel>
+                <Select
+                  onValueChange={field.onChange}
+                  value={field.value || "__none__"}
+                  disabled={isPending}
+                >
+                  <FormControl>
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Elige quién te atenderá" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {trabajadores.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.nombre}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
 
         <FormField
           control={form.control}
@@ -217,7 +354,7 @@ export function PublicBookingForm({ token, businessName }: PublicBookingFormProp
             name="horaInicio"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Hora de inicio</FormLabel>
+                <FormLabel>Hora de llegada</FormLabel>
                 <FormControl>
                   <Input type="time" disabled={isPending} {...field} />
                 </FormControl>
@@ -225,17 +362,42 @@ export function PublicBookingForm({ token, businessName }: PublicBookingFormProp
               </FormItem>
             )}
           />
+          <div className="flex flex-col justify-end pb-1">
+            {duracionMin ? (
+              <>
+                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  Duración estimada
+                </p>
+                <p className="mt-1 text-sm text-foreground">
+                  {duracionMin} min
+                  {horaFinCalculada ? (
+                    <>
+                      {" "}
+                      <span className="text-muted-foreground">·</span>{" "}
+                      Termina a las{" "}
+                      <span className="font-medium text-foreground">
+                        {horaFinCalculada}
+                      </span>
+                    </>
+                  ) : null}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  Duración
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Hora puntual. El negocio confirma el tiempo al atenderte.
+                </p>
+              </>
+            )}
+          </div>
           <FormField
             control={form.control}
             name="horaFin"
             render={({ field }) => (
-              <FormItem>
-                <FormLabel>Hora de fin</FormLabel>
-                <FormControl>
-                  <Input type="time" disabled={isPending} {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
+              <input type="hidden" {...field} value={field.value ?? ""} />
             )}
           />
         </div>
