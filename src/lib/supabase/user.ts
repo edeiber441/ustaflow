@@ -1,6 +1,7 @@
 import "server-only"
 import { cache } from "react"
 import { createClient } from "@/lib/supabase/server"
+import { createAdminClient } from "@/lib/supabase/admin"
 
 /**
  * Devuelve el usuario autenticado actual (`auth.users`).
@@ -21,16 +22,24 @@ export const getCurrentUser = cache(async () => {
 
 /**
  * Devuelve el tenant_id del usuario actual.
- * - Fuente primaria: profiles.tenant_id.
- * - Fallback transitorio: tenants.owner_id = auth.uid() (post-migración 005
- *   en cuentas existentes donde el backfill pudo no haber escrito
- *   profiles.tenant_id).
+ *
+ * Resolución en 3 niveles (de más rápida a más "resiliente"):
+ *   1) `profiles.tenant_id` (camino rápido, RLS permite leer el propio
+ *      profile).
+ *   2) Si está null, fallback por `tenants.owner_id = user.id` USANDO
+ *      EL ADMIN CLIENT (bypasea RLS). El cliente regular NO funciona aquí
+ *      porque la policy `tenants_select` exige `id = auth_tenant_id()`,
+ *      que es null en este caso. Sin admin, este fallback estaba muerto.
+ *   3) Si encontramos el tenant por owner_id y el profile está roto
+ *      (tenant_id null), lo backfilleamos in-place para que la próxima
+ *      request vaya por el camino rápido. Es un UPDATE best-effort:
+ *      si falla, la request actual sigue funcionando.
  *
  * Es la forma recomendada de obtener el tenant para usarlo en INSERTs de
  * tablas con RLS. Se centraliza aquí para no repetir el patrón en cada
  * server action.
  */
-export async function getCurrentTenantId(): Promise<string | null> {
+export const getCurrentTenantId = cache(async (): Promise<string | null> => {
   const user = await getCurrentUser()
   if (!user) return null
 
@@ -43,11 +52,42 @@ export async function getCurrentTenantId(): Promise<string | null> {
   const fromProfile = (profile?.tenant_id as string | null | undefined) ?? null
   if (fromProfile) return fromProfile
 
-  // Fallback legacy
-  const { data: tenant } = await supabase
+  // Fallback: buscar el tenant por owner_id. Requiere service role porque
+  // RLS de `tenants` no permite leer por owner_id sin un auth_tenant_id
+  // previo.
+  let admin: ReturnType<typeof createAdminClient> | null = null
+  try {
+    admin = createAdminClient()
+  } catch {
+    // Si el admin client no está configurado (e.g. build sin env),
+    // caemos al null como antes.
+    return null
+  }
+
+  const { data: tenant } = await admin
     .from("tenants")
     .select("id")
     .eq("owner_id", user.id)
     .maybeSingle()
-  return (tenant?.id as string | undefined) ?? null
-}
+  const tenantId = (tenant?.id as string | undefined) ?? null
+  if (!tenantId) return null
+
+  // Self-heal: persistir tenant_id en el profile para que las próximas
+  // requests usen el camino rápido. NO esperamos a que termine: la
+  // request actual ya tiene el tenantId en memoria.
+  void admin
+    .from("profiles")
+    .update({ tenant_id: tenantId })
+    .eq("user_id", user.id)
+    .then(({ error }) => {
+      if (error) {
+        console.warn(
+          "[getCurrentTenantId] no se pudo backfillear profile.tenant_id:",
+          error.message,
+        )
+      }
+    })
+
+  return tenantId
+})
+

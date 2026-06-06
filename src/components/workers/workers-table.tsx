@@ -61,10 +61,18 @@ export function WorkersTable({
     setEditing(t)
     setDialogOpen(true)
   }
+  const handleDialogOpenChange = (next: boolean) => {
+    setDialogOpen(next)
+    if (!next) setEditing(undefined)
+  }
 
   const openAccess = (t: Trabajador) => {
     setAccessTrabajador(t)
     setAccessDialogOpen(true)
+  }
+  const handleAccessOpenChange = (next: boolean) => {
+    setAccessDialogOpen(next)
+    if (!next) setAccessTrabajador(undefined)
   }
 
   return (
@@ -204,15 +212,17 @@ export function WorkersTable({
       </div>
 
       <WorkerFormDialog
+        key={editing?.id ?? "new"}
         open={dialogOpen}
-        onOpenChange={setDialogOpen}
+        onOpenChange={handleDialogOpenChange}
         trabajador={editing}
       />
 
       {accessTrabajador ? (
         <WorkerAccessDialog
+          key={accessTrabajador.id}
           open={accessDialogOpen}
-          onOpenChange={setAccessDialogOpen}
+          onOpenChange={handleAccessOpenChange}
           trabajador={accessTrabajador}
         />
       ) : null}

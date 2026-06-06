@@ -8,21 +8,24 @@ export const publicBookingSchema = z
   .object({
     nombre: z
       .string()
-      .min(1, "Tu nombre es obligatorio")
+      .min(1, "Tu nombre completo es obligatorio")
       .max(120, "Máximo 120 caracteres")
       .trim(),
     email: z
       .string()
-      .min(1, "El email es obligatorio")
       .trim()
       .toLowerCase()
-      .email("Email inválido"),
+      .email("Email inválido")
+      .max(160, "Máximo 160 caracteres")
+      .optional()
+      .or(z.literal("")),
     telefono: z
       .string()
       .trim()
-      .max(40, "Máximo 40 caracteres")
-      .optional()
-      .or(z.literal("")),
+      .regex(
+        /^\+57[0-9]{10}$/,
+        "Tu celular debe tener 10 dígitos (ej. +57 300 123 4567)",
+      ),
     servicioId: z
       .string()
       .trim()

@@ -88,6 +88,10 @@ export function MovementsTable({
     setEditing(m)
     setOpen(true)
   }
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (!next) setEditing(undefined)
+  }
 
   return (
     <div className="space-y-6">
@@ -167,7 +171,14 @@ export function MovementsTable({
                 const producto = m.producto_id
                   ? productosById.get(m.producto_id)
                   : null
-                const esAuto = (m.descripcion ?? "").startsWith("AUTO:")
+                // Si el producto fue borrado del inventario, `producto_id`
+                // quedó NULL (FK on delete set null) y `producto` es undefined.
+                // Mostramos el snapshot `producto_nombre` con un indicador
+                // visual de "eliminado" para que el gasto siga siendo legible.
+                const snapshotNombre = !producto
+                  ? m.producto_nombre ?? null
+                  : null
+                const esAuto = m.origen === "factura"
                 return (
                   <TableRow key={m.id}>
                     <TableCell className="text-sm text-muted-foreground">
@@ -202,6 +213,19 @@ export function MovementsTable({
                           {producto.nombre}
                           {m.cantidad > 0 ? (
                             <span className="font-mono tabular-nums text-muted-foreground">
+                              +{Number(m.cantidad)}
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : snapshotNombre ? (
+                        <span
+                          className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-muted-foreground/30 bg-muted/20 px-2 py-0.5 text-xs text-muted-foreground line-through decoration-1"
+                          title="Este producto fue borrado del inventario. Se muestra el último nombre conocido."
+                        >
+                          <Package className="h-3 w-3" />
+                          {snapshotNombre}
+                          {m.cantidad > 0 ? (
+                            <span className="font-mono tabular-nums">
                               +{Number(m.cantidad)}
                             </span>
                           ) : null}
@@ -249,8 +273,9 @@ export function MovementsTable({
       </div>
 
       <MovementFormDialog
+        key={editing?.id ?? "new"}
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={handleOpenChange}
         movimiento={editing}
         productos={productos}
         onSaved={onChanged}

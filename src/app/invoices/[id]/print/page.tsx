@@ -1,10 +1,7 @@
-import Link from "next/link"
 import { notFound } from "next/navigation"
 import { format, parseISO } from "date-fns"
 import { es } from "date-fns/locale"
-import { ArrowLeft } from "lucide-react"
 
-import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
   Table,
@@ -14,12 +11,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { PrintButton } from "@/components/invoices/print-button"
-import { getFacturaConLineasAction } from "../../actions"
-import { getCurrentProfile } from "@/lib/auth/membership-server"
+import { PrintActions } from "@/components/invoices/print-button"
+import { getFacturaConLineasAction } from "@/app/(dashboard)/invoices/actions"
+import { getCurrentProfile, getCurrentTenant } from "@/lib/auth/membership-server"
 import { formatCOP, formatCOPDecimal } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import type { EstadoFactura } from "@/types/database"
+import { DOCUMENT_TYPE_OPTIONS, type EstadoFactura, type Tenant } from "@/types/database"
 
 interface PageProps {
   params: Promise<{ id: string }>
@@ -41,47 +38,121 @@ function formatDate(iso: string): string {
   return format(parseISO(iso), "dd 'de' MMMM 'de' yyyy", { locale: es })
 }
 
+const DOC_LABEL: Record<string, string> = Object.fromEntries(
+  DOCUMENT_TYPE_OPTIONS.map((o) => [o.value, o.value]),
+)
+
+/**
+ * Resuelve la identificación fiscal del emisor:
+ *   1. Si tiene NIT propio configurado → "NIT {nit}-{dv}".
+ *   2. Si NO tiene NIT pero tiene documento del dueño → "{TIPO} {numero}".
+ *   3. Si no tiene nada → texto "pendiente" para que el usuario lo note.
+ *
+ * El usuario debe completar la config en /settings → Identidad del negocio.
+ */
+function resolveEmisorIdentificacion(tenant: Tenant | null): {
+  label: string
+  pending: boolean
+} {
+  if (tenant?.nit) {
+    return {
+      label: `NIT ${tenant.nit}${tenant.dv ? `-${tenant.dv}` : ""}`,
+      pending: false,
+    }
+  }
+  const type = tenant?.owner_document_type
+  const num = tenant?.owner_document_number?.trim()
+  if (type && num) {
+    return {
+      label: `${DOC_LABEL[type] ?? type} ${num}`,
+      pending: false,
+    }
+  }
+  return {
+    label: "Nit / Identificación: pendiente",
+    pending: true,
+  }
+}
+
+/**
+ * Vista de impresión de la factura.
+ *
+ * Esta ruta es TOP-LEVEL (no está bajo `(dashboard)`) para que la
+ * impresión NO incluya el sidebar / header / banners del panel.
+ * Al abrir el diálogo de impresión, solo aparece la hoja de la factura.
+ */
 export default async function PrintInvoicePage({ params }: PageProps) {
   const { id } = await params
-  const [factura, profile] = await Promise.all([
+  const [factura, profile, tenant] = await Promise.all([
     getFacturaConLineasAction(id),
     getCurrentProfile(),
+    getCurrentTenant(),
   ])
   if (!factura) notFound()
 
+  const emisorIdent = resolveEmisorIdentificacion(tenant)
+  const businessName = tenant?.business_name?.trim() || "Tu Negocio"
+  const logoUrl = tenant?.logo_url ?? null
+
   return (
     <div className="min-h-screen bg-muted/30 print:bg-white">
-      {/* Toolbar (oculto al imprimir) */}
-      <div className="no-print sticky top-0 z-10 border-b bg-background/95 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 py-3">
-          <Button asChild variant="ghost" size="sm">
-            <Link href={`/invoices/${factura.id}`}>
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              Volver a la factura
-            </Link>
-          </Button>
-          <PrintButton />
+      {factura.dian_excluded ? (
+        <div
+          role="status"
+          className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-xs font-medium text-amber-800 dark:text-amber-300 print:border-amber-500/40 print:bg-amber-500/10"
+        >
+          Factura interna — no es una factura electrónica DIAN.
         </div>
-      </div>
+      ) : null}
+
+      <PrintActions
+        backHref={`/invoices/${factura.id}`}
+        numero={factura.numero}
+      />
 
       {/* Hoja de la factura */}
       <article className="mx-auto my-6 max-w-3xl bg-card p-8 shadow-sm print:my-0 print:shadow-none print:border-0 print:bg-white">
         <header className="flex flex-col gap-4 border-b pb-6 sm:flex-row sm:items-start sm:justify-between">
-          <div>
+          <div className="flex items-start gap-4">
+            {logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={logoUrl}
+                alt={`Logo de ${businessName}`}
+                className="h-16 w-16 shrink-0 rounded-md border border-border object-contain"
+              />
+            ) : null}
+            <div>
+              <p className="text-base font-semibold leading-tight tracking-tight text-foreground">
+                {businessName}
+              </p>
+              <p
+                className={cn(
+                  "mt-0.5 text-xs",
+                  emisorIdent.pending
+                    ? "text-amber-700 dark:text-amber-400"
+                    : "text-muted-foreground",
+                )}
+              >
+                {emisorIdent.label}
+              </p>
+              {profile?.full_name && profile.full_name !== businessName ? (
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {profile.full_name}
+                </p>
+              ) : null}
+            </div>
+          </div>
+          <div className="text-right">
             <p className="text-xs uppercase tracking-wider text-muted-foreground">
               Factura
             </p>
             <h1 className="font-mono text-2xl font-semibold tracking-tight">
               {factura.numero}
             </h1>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {profile?.business_name || "Tu Negocio"}
-            </p>
-          </div>
-          <div className="text-right">
             <Badge
               variant="outline"
-              className={cn("border text-sm", ESTADO_CLASS[factura.estado])}
+              className={cn("mt-1 border text-sm", ESTADO_CLASS[factura.estado])}
             >
               {ESTADO_LABEL[factura.estado]}
             </Badge>
@@ -96,9 +167,16 @@ export default async function PrintInvoicePage({ params }: PageProps) {
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
               De
             </p>
-            <p className="mt-1 font-medium">{profile?.business_name || "Tu Negocio"}</p>
-            <p className="text-sm text-muted-foreground">
-              Nit / Identificación: pendiente
+            <p className="mt-1 font-medium">{businessName}</p>
+            <p
+              className={cn(
+                "text-sm",
+                emisorIdent.pending
+                  ? "text-amber-700 dark:text-amber-400"
+                  : "text-muted-foreground",
+              )}
+            >
+              {emisorIdent.label}
             </p>
           </div>
           <div>

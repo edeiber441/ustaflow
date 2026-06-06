@@ -50,7 +50,10 @@ export function normalizeServicio(data: ServicioInput): {
 } {
   return {
     nombre: data.nombre,
-    precio: parseFloat(data.precio),
+    // Redondeo explícito a 2 decimales para evitar errores de coma flotante
+    // (e.g. 0.1 + 0.2 = 0.30000000000000004) que la columna numeric(12,2)
+    // truncaría al guardar y se vería diferente al recargar.
+    precio: Math.round(parseFloat(data.precio) * 100) / 100,
     duracion_min:
       data.duracion_min && data.duracion_min.length > 0
         ? parseInt(data.duracion_min, 10)

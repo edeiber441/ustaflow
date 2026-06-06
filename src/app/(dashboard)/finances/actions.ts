@@ -76,7 +76,7 @@ export async function getMonthSummaryAction(
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("finanzas")
-    .select("tipo, monto, descripcion")
+    .select("tipo, monto, descripcion, origen, factura_id")
     .eq("tenant_id", tenantId)
     .gte("fecha", fromISO)
     .lt("fecha", toISO)
@@ -90,7 +90,7 @@ export async function getMonthSummaryAction(
   for (const r of data ?? []) {
     if (r.tipo === "ingreso") {
       ingresos += Number(r.monto)
-      if ((r.descripcion ?? "").startsWith("AUTO:")) {
+      if (r.origen === "factura") {
         gananciaNeta += Number(r.monto)
       }
     } else if (r.tipo === "gasto") {
@@ -122,10 +122,26 @@ export async function createMovimientoAction(
 
   const data = normalizeMovimiento(parsed.data)
   const supabase = await createClient()
+
+  // Snapshot del nombre del producto (migración 027). Lo capturamos
+  // ANTES de insertar para que el campo quede persistido aunque el
+  // producto sea borrado del inventario después.
+  let productoNombre: string | null = null
+  if (data.producto_id) {
+    const { data: prod } = await supabase
+      .from("productos")
+      .select("nombre")
+      .eq("id", data.producto_id)
+      .maybeSingle()
+    productoNombre = prod?.nombre ?? null
+  }
+
   const { error } = await supabase.from("finanzas").insert({
     ...data,
+    producto_nombre: productoNombre,
     tenant_id: tenantId,
     user_id: session.userId,
+    origen: "manual",
   })
 
   if (error) {
@@ -158,9 +174,31 @@ export async function updateMovimientoAction(
 
   const data = normalizeMovimiento(parsed.data)
   const supabase = await createClient()
+
+  // Re-capturar el snapshot si el form viene con un producto
+  // (o si el producto cambió con respecto a lo que había). Si el form
+  // no trae producto, respetamos el snapshot anterior (no lo
+  // sobreescribimos a null) para que un cambio de "gasto con producto"
+  // → "gasto manual" no borre el historial.
+  let productoNombre: string | null | undefined = undefined
+  if (data.producto_id) {
+    const { data: prod } = await supabase
+      .from("productos")
+      .select("nombre")
+      .eq("id", data.producto_id)
+      .maybeSingle()
+    productoNombre = prod?.nombre ?? null
+  }
+
+  const update: Partial<Movimiento> = { ...data }
+  // Solo pisamos el snapshot si el form trae un producto explícito.
+  if (productoNombre !== undefined) {
+    update.producto_nombre = productoNombre
+  }
+
   const { error } = await supabase
     .from("finanzas")
-    .update(data)
+    .update(update)
     .eq("id", id)
     .eq("tenant_id", tenantId)
 

@@ -1,4 +1,4 @@
-import { startOfMonth } from "date-fns"
+import { format, startOfMonth } from "date-fns"
 import { Lock } from "lucide-react"
 import { PageHeader } from "@/components/shared/page-header"
 import { FinanceView } from "@/components/finances/finance-view"
@@ -46,9 +46,15 @@ export default async function FinancesPage() {
   to.setMonth(to.getMonth() + 1)
   const range: PeriodRange = { from, to, preset: "month", anchor: from }
 
+  // FIX: usar fecha en zona LOCAL (date-fns format), no toISOString() (UTC).
+  // En UTC-5 (Colombia), toISOString() corre el rango un día y los
+  // movimientos del día 1 / último día caían en el mes equivocado.
+  const fromISO = format(from, "yyyy-MM-dd")
+  const toISO = format(to, "yyyy-MM-dd")
+
   const [movimientos, summary, trend, productos] = await Promise.all([
-    listMovimientosAction(from.toISOString().slice(0, 10), to.toISOString().slice(0, 10)),
-    getMonthSummaryAction(from.toISOString().slice(0, 10), to.toISOString().slice(0, 10)),
+    listMovimientosAction(fromISO, toISO),
+    getMonthSummaryAction(fromISO, toISO),
     getMonthlyTrendAction(6),
     listProductosAction(),
   ])

@@ -3,11 +3,24 @@
 import { headers } from "next/headers"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { publicBookingSchema } from "@/lib/validators/booking"
+import { notifyAppointmentCreated } from "@/app/(dashboard)/notifications/actions"
+import {
+  buildWhatsappLink,
+  formatClientToOwnerMessage,
+} from "@/lib/whatsapp"
 
 export type PublicBookingResult = {
   ok: boolean
   message?: string
   fieldErrors?: Record<string, string[]>
+  /**
+   * Deep link a `wa.me/{ownerNumber}?text={msg}` para que el cliente
+   * envíe un WhatsApp al Owner confirmando la reserva. Solo presente
+   * cuando la reserva se creó con éxito Y el Owner configuró su número
+   * de WhatsApp en /settings. El form público muestra un modal con un
+   * botón verde que abre este link; si es null, no se muestra el modal.
+   */
+  whatsappLink?: string | null
 }
 
 function formDataToObject(fd: FormData): Record<string, string> {
@@ -122,8 +135,14 @@ export async function publicBookingAction(
   }
   const tenantId = row.tenant_id as string
   const businessName = (row.business_name as string | null) ?? null
+  // El RPC (migración 026) ya devuelve `whatsapp_number` filtrado por
+  // is_active + membership_end_date. Si es null, el Owner no ha
+  // configurado WhatsApp y no mostraremos el modal al cliente.
+  const ownerWhatsapp = (row.whatsapp_number as string | null) ?? null
 
-  // Membresía / suspensión
+  // Membresía / suspensión (defensa en profundidad: la RPC ya filtra
+  // por is_active + membership_end_date, pero si eso cambia en el
+  // futuro, no queremos aceptar reservas de un tenant suspendido).
   if (!row.is_active) {
     return { ok: false, message: "Este negocio no está aceptando reservas." }
   }
@@ -169,13 +188,32 @@ export async function publicBookingAction(
     }
   }
 
-  // 3) Buscar cliente existente por email (dentro del tenant)
-  const { data: existingCliente } = await admin
-    .from("clientes")
-    .select("id")
-    .eq("tenant_id", tenantId)
-    .eq("email", parsed.data.email)
-    .maybeSingle()
+  // 3) Buscar cliente existente.
+  //    - Si el visitante dio email, intentamos primero por email (más estable).
+  //    - Si NO dio email, buscamos por celular dentro del tenant.
+  //    - Si no existe, creamos uno nuevo. El email queda en NULL cuando
+  //      el visitante no lo proporcionó (la columna es nullable).
+  const trimmedEmail = parsed.data.email?.trim() || null
+  const trimmedPhone = parsed.data.telefono.trim()
+
+  let existingCliente: { id: string } | null = null
+  if (trimmedEmail) {
+    const { data } = await admin
+      .from("clientes")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("email", trimmedEmail)
+      .maybeSingle()
+    existingCliente = data
+  } else {
+    const { data } = await admin
+      .from("clientes")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("telefono", trimmedPhone)
+      .maybeSingle()
+    existingCliente = data
+  }
 
   let clienteId: string
   if (existingCliente) {
@@ -186,8 +224,8 @@ export async function publicBookingAction(
       .insert({
         tenant_id: tenantId,
         nombre: parsed.data.nombre,
-        email: parsed.data.email,
-        telefono: parsed.data.telefono || null,
+        email: trimmedEmail,
+        telefono: trimmedPhone,
         notas: parsed.data.notas || null,
       })
       .select("id")
@@ -220,31 +258,79 @@ export async function publicBookingAction(
   )
   const fechaHoraFin = new Date(`${parsed.data.fecha}T${horaFin}:00`)
 
-  const { error: citaErr } = await admin.from("citas").insert({
-    tenant_id: tenantId,
-    cliente_id: clienteId,
-    servicio_id: parsed.data.servicioId,
-    trabajador_id: parsed.data.trabajadorId,
-    fecha_hora_inicio: fechaHoraInicio.toISOString(),
-    fecha_hora_fin: fechaHoraFin.toISOString(),
-    estado: "agendada",
-  })
+  const { data: createdCita, error: citaErr } = await admin
+    .from("citas")
+    .insert({
+      tenant_id: tenantId,
+      cliente_id: clienteId,
+      servicio_id: parsed.data.servicioId,
+      trabajador_id: parsed.data.trabajadorId,
+      fecha_hora_inicio: fechaHoraInicio.toISOString(),
+      fecha_hora_fin: fechaHoraFin.toISOString(),
+      estado: "agendada",
+    })
+    .select("id")
+    .single()
 
-  if (citaErr) {
+  if (citaErr || !createdCita) {
     const overlap = overlapErrorMessage(
-      citaErr as { code?: string; message?: string },
+      citaErr as { code?: string; message: string },
     )
     if (overlap) return { ok: false, message: overlap }
-    return { ok: false, message: citaErr.message }
+    return { ok: false, message: citaErr?.message ?? "No se pudo crear la cita." }
   }
 
   // 5) Registrar el intento exitoso (para rate-limit futuro).
   await admin.rpc("booking_attempts_log", { p_token: token, p_ip: ip })
+
+  // 6) Notificar al Owner. Si falla, no rompemos la reserva — la campanita
+  //    es nice-to-have. Usamos Intl.DateTimeFormat con es-CO para el body.
+  //    Reusamos la misma fecha formateada para construir el link de
+  //    WhatsApp cliente → owner.
+  let whatsappLink: string | null = null
+  try {
+    const fechaHoraTexto = new Intl.DateTimeFormat("es-CO", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(fechaHoraInicio)
+    await notifyAppointmentCreated({
+      tenantId,
+      citaId: createdCita.id,
+      clienteNombre: parsed.data.nombre?.trim() || null,
+      clienteTelefono: parsed.data.telefono.trim() || null,
+      servicioNombre: servicio.nombre ?? null,
+      fechaHoraTexto,
+      trabajadorNombre: trabajador.nombre ?? null,
+    })
+
+    // Construir el link de WhatsApp para que el cliente le escriba
+    // directamente al Owner con el resumen. Si el Owner no configuró
+    // WhatsApp, devolvemos null y el form NO muestra el modal.
+    if (ownerWhatsapp) {
+      const clientMessage = formatClientToOwnerMessage({
+        clienteNombre: parsed.data.nombre?.trim() || "Cliente",
+        clienteTelefono: parsed.data.telefono.trim(),
+        servicioNombre: servicio.nombre ?? null,
+        fechaHoraTexto,
+        trabajadorNombre: trabajador.nombre ?? null,
+        notas: parsed.data.notas?.trim() || null,
+        businessName,
+      })
+      whatsappLink = buildWhatsappLink(ownerWhatsapp, clientMessage)
+    }
+  } catch (notifErr) {
+    console.error("[booking] notifyAppointmentCreated failed:", notifErr)
+  }
 
   return {
     ok: true,
     message: businessName
       ? `Tu cita con ${businessName} ha sido agendada. Te contactaremos pronto para confirmar.`
       : "Tu cita ha sido agendada. Te contactaremos pronto para confirmar.",
+    whatsappLink,
   }
 }

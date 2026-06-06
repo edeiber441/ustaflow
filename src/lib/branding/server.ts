@@ -1,6 +1,7 @@
 import "server-only"
 import { cache } from "react"
 import { createClient } from "@/lib/supabase/server"
+import { getCurrentTenantId } from "@/lib/supabase/user"
 import {
   type BrandColor,
   DEFAULT_PALETTE,
@@ -14,6 +15,14 @@ export type TenantBranding = {
   logoUrl: string | null
   businessName: string | null
   ownerDisplayName: string | null
+  /** Tipo de documento del dueño/representante legal (migración 022). */
+  ownerDocumentType: string | null
+  /** Número del documento del dueño/representante legal (migración 022). */
+  ownerDocumentNumber: string | null
+  /** WhatsApp del Owner en formato internacional SIN "+" (migración 024).
+   *  Lo usa la campanita para abrir wa.me/{n}?text=... cuando un cliente
+   *  agenda una cita. Si es null, el botón "Enviar por WhatsApp" se oculta. */
+  whatsappNumber: string | null
 }
 
 /**
@@ -35,29 +44,32 @@ export const getBranding = cache(async (): Promise<TenantBranding> => {
       logoUrl: null,
       businessName: null,
       ownerDisplayName: null,
+      ownerDocumentType: null,
+      ownerDocumentNumber: null,
+      whatsappNumber: null,
     }
   }
 
-  // Leemos del profile del user → tenant
-  const { data: profile, error: pErr } = await supabase
-    .from("profiles")
-    .select("tenant_id")
-    .eq("user_id", user.id)
-    .maybeSingle()
-
-  if (pErr || !profile?.tenant_id) {
+  // Resuelve el tenant con fallback a tenants.owner_id (ver getCurrentTenantId)
+  const tenantId = await getCurrentTenantId()
+  if (!tenantId) {
     return {
       brandColor: "default",
       logoUrl: null,
       businessName: null,
       ownerDisplayName: null,
+      ownerDocumentType: null,
+      ownerDocumentNumber: null,
+      whatsappNumber: null,
     }
   }
 
   const { data: tenant, error: tErr } = await supabase
     .from("tenants")
-    .select("business_name, logo_url, brand_color, owner_display_name")
-    .eq("id", profile.tenant_id)
+    .select(
+      "business_name, logo_url, brand_color, owner_display_name, owner_document_type, owner_document_number, whatsapp_number",
+    )
+    .eq("id", tenantId)
     .maybeSingle()
 
   if (tErr || !tenant) {
@@ -66,6 +78,9 @@ export const getBranding = cache(async (): Promise<TenantBranding> => {
       logoUrl: null,
       businessName: null,
       ownerDisplayName: null,
+      ownerDocumentType: null,
+      ownerDocumentNumber: null,
+      whatsappNumber: null,
     }
   }
 
@@ -77,6 +92,9 @@ export const getBranding = cache(async (): Promise<TenantBranding> => {
     logoUrl: tenant.logo_url ?? null,
     businessName: tenant.business_name ?? null,
     ownerDisplayName: tenant.owner_display_name ?? null,
+    ownerDocumentType: tenant.owner_document_type ?? null,
+    ownerDocumentNumber: tenant.owner_document_number ?? null,
+    whatsappNumber: tenant.whatsapp_number ?? null,
   }
 })
 

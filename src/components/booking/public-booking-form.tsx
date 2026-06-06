@@ -4,12 +4,21 @@ import { useEffect, useState, useTransition } from "react"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { addDays, format, startOfDay } from "date-fns"
-import { CheckCircle2, Loader2 } from "lucide-react"
+import { CheckCircle2, Loader2, MessageCircle } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { PhoneInput } from "@/components/ui/phone-input"
 import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import {
   Form,
   FormControl,
@@ -78,6 +87,14 @@ export function PublicBookingForm({
   const [isPending, startTransition] = useTransition()
   const [serverError, setServerError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
+  /**
+   * Si el Owner configuró WhatsApp, el server action devuelve un deep link
+   * `wa.me/...` para que el cliente le envíe el resumen de la reserva.
+   * Mostramos un modal automáticamente con el botón verde de WhatsApp.
+   * Si el Owner no configuró WhatsApp, queda null y NO se muestra el
+   * modal (solo la tarjeta de éxito).
+   */
+  const [whatsappLink, setWhatsappLink] = useState<string | null>(null)
 
   const form = useForm<PublicBookingInput>({
     resolver: zodResolver(publicBookingSchema),
@@ -131,8 +148,8 @@ export function PublicBookingForm({
     setServerError(null)
     const fd = new FormData()
     fd.append("nombre", data.nombre)
-    fd.append("email", data.email)
-    if (data.telefono) fd.append("telefono", data.telefono)
+    if (data.email) fd.append("email", data.email)
+    fd.append("telefono", data.telefono)
     fd.append("servicioId", data.servicioId)
     fd.append("trabajadorId", data.trabajadorId)
     fd.append("fecha", data.fecha)
@@ -144,6 +161,12 @@ export function PublicBookingForm({
       const result: PublicBookingResult = await publicBookingAction(token, fd)
       if (result.ok) {
         setSuccess(true)
+        // El server action devuelve `whatsappLink` SOLO si el Owner
+        // configuró WhatsApp en /settings. Si lo recibimos, abrimos el
+        // modal para que el cliente le escriba al Owner con un tap.
+        if (result.whatsappLink) {
+          setWhatsappLink(result.whatsappLink)
+        }
       } else {
         if (result.message) {
           setServerError(result.message)
@@ -163,16 +186,76 @@ export function PublicBookingForm({
 
   if (success) {
     return (
-      <Card>
-        <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-          <CheckCircle2 className="h-12 w-12 text-emerald-600" />
-          <h2 className="text-xl font-semibold">¡Cita agendada!</h2>
-          <p className="max-w-sm text-sm text-muted-foreground">
-            Te contactaremos pronto para confirmar los detalles. Si necesitas
-            cambiar algo, responde al correo o WhatsApp que te enviaremos.
-          </p>
-        </CardContent>
-      </Card>
+      <>
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
+            <CheckCircle2 className="h-12 w-12 text-emerald-600" />
+            <h2 className="text-xl font-semibold">¡Cita agendada!</h2>
+            <p className="max-w-sm text-sm text-muted-foreground">
+              Te contactaremos pronto para confirmar los detalles. Si necesitas
+              cambiar algo, responde al correo o WhatsApp que te enviaremos.
+            </p>
+          </CardContent>
+        </Card>
+
+        {/*
+         * Modal de WhatsApp: aparece solo si el Owner configuró su número
+         * en /settings. El cliente hace tap en "Enviar a {negocio} por
+         * WhatsApp" y se abre wa.me/{ownerNumber}?text={resumen} en su
+         * dispositivo — el Owner recibe el mensaje sin entrar al panel.
+         */}
+        <Dialog
+          open={whatsappLink !== null}
+          onOpenChange={(open) => {
+            if (!open) setWhatsappLink(null)
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Confirma tu cita por WhatsApp</DialogTitle>
+              <DialogDescription>
+                {businessName
+                  ? `Toca el botón para enviarle un mensaje a ${businessName} con el resumen de tu reserva. Es la forma más rápida de que te confirmen.`
+                  : "Toca el botón para enviarle un mensaje al negocio con el resumen de tu reserva. Es la forma más rápida de que te confirmen."}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col gap-2">
+              {whatsappLink ? (
+                <Button
+                  asChild
+                  size="lg"
+                  className="w-full bg-[#25D366] text-white hover:bg-[#25D366]/90"
+                >
+                  <a
+                    href={whatsappLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <MessageCircle className="mr-2 h-4 w-4" />
+                    {businessName
+                      ? `Enviar a ${businessName} por WhatsApp`
+                      : "Enviar al negocio por WhatsApp"}
+                  </a>
+                </Button>
+              ) : null}
+              <p className="text-center text-xs text-muted-foreground">
+                Te abrirá WhatsApp con un mensaje pre-llenado. Solo tienes que
+                revisar y enviar.
+              </p>
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full sm:w-auto"
+                onClick={() => setWhatsappLink(null)}
+              >
+                Ahora no
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </>
     )
   }
 
@@ -190,19 +273,38 @@ export function PublicBookingForm({
         onSubmit={form.handleSubmit(onSubmit)}
         className="space-y-4"
       >
+        <FormField
+          control={form.control}
+          name="nombre"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Nombre completo</FormLabel>
+              <FormControl>
+                <Input
+                  placeholder="Nombre y apellido"
+                  autoComplete="name"
+                  disabled={isPending}
+                  {...field}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
-            name="nombre"
+            name="telefono"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Tu nombre</FormLabel>
+                <FormLabel>Celular</FormLabel>
                 <FormControl>
-                  <Input
-                    placeholder="Nombre completo"
-                    autoComplete="name"
+                  <PhoneInput
+                    autoComplete="tel"
                     disabled={isPending}
-                    {...field}
+                    value={field.value ?? ""}
+                    onChange={field.onChange}
                   />
                 </FormControl>
                 <FormMessage />
@@ -214,7 +316,7 @@ export function PublicBookingForm({
             name="email"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Email</FormLabel>
+                <FormLabel>Email (opcional)</FormLabel>
                 <FormControl>
                   <Input
                     type="email"
@@ -222,6 +324,7 @@ export function PublicBookingForm({
                     autoComplete="email"
                     disabled={isPending}
                     {...field}
+                    value={field.value ?? ""}
                   />
                 </FormControl>
                 <FormMessage />
@@ -229,27 +332,6 @@ export function PublicBookingForm({
             )}
           />
         </div>
-
-        <FormField
-          control={form.control}
-          name="telefono"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Teléfono (opcional)</FormLabel>
-              <FormControl>
-                <Input
-                  type="tel"
-                  placeholder="+00 000 000 000"
-                  autoComplete="tel"
-                  disabled={isPending}
-                  {...field}
-                  value={field.value ?? ""}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
 
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField

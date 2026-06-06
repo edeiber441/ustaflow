@@ -87,3 +87,17 @@ export function normalizeMovimiento(data: MovimientoInput): {
         : 0,
   }
 }
+
+/**
+ * Busca el nombre de un producto a partir de su id dentro de la lista
+ * provista. Devuelve `null` si no se encuentra — el caller debe
+ * distinguir entre "no había producto" (snapshot = null) y "producto
+ * borrado del inventario" (snapshot = nombre anterior).
+ */
+export function resolveProductoNombre(
+  productos: ReadonlyArray<{ id: string; nombre: string }>,
+  productoId: string | null,
+): string | null {
+  if (!productoId) return null
+  return productos.find((p) => p.id === productoId)?.nombre ?? null
+}

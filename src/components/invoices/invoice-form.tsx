@@ -6,8 +6,11 @@ import { useFieldArray, useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { format } from "date-fns"
 import {
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   ArrowRight,
+  FileX,
   Loader2,
   Lock,
   Package,
@@ -58,8 +61,14 @@ import {
   type LineaTipo,
 } from "@/lib/validators/factura"
 import {
+  DEFAULT_ITEM_TAX_CODE,
+  DEFAULT_UNIT_CODE,
+  DIAN_TAX_CODES_ITEM,
+} from "@/lib/dian/codes"
+import {
   createFacturaAction,
   deleteFacturaAction,
+  restoreFacturaAction,
   updateFacturaAction,
   type ActionResult,
 } from "@/app/(dashboard)/invoices/actions"
@@ -98,6 +107,27 @@ const TIPO_OPTIONS: { value: LineaTipo; label: string }[] = [
 
 const TIPO_NONE = "__none__"
 
+/** Opciones de unidad de medida para el Select (subset de las DIAN). */
+const UNIT_CODE_OPTIONS: { value: string; label: string }[] = [
+  { value: "94", label: "Unidad" },
+  { value: "KGM", label: "Kilogramo" },
+  { value: "LTR", label: "Litro" },
+  { value: "HUR", label: "Hora" },
+  { value: "MIN", label: "Minuto" },
+  { value: "DAY", label: "Día" },
+  { value: "MTR", label: "Metro" },
+  { value: "PR", label: "Par" },
+  { value: "DZN", label: "Docena" },
+]
+
+/** Opciones de porcentaje de impuesto más comunes en Colombia. */
+const TAX_PERCENTAGE_OPTIONS: { value: string; label: string }[] = [
+  { value: "0", label: "0% (Exento)" },
+  { value: "5", label: "5% (IVA)" },
+  { value: "8", label: "8% (IVA)" },
+  { value: "19", label: "19% (IVA general)" },
+]
+
 function todayISO(): string {
   return format(new Date(), "yyyy-MM-dd")
 }
@@ -125,6 +155,10 @@ function emptyLinea(): {
   productoId: string
   servicioId: string
   trabajadorId: string
+  unitCode: string
+  taxCode: string
+  taxPercentage: string
+  discountPct: string
 } {
   return {
     tipo: "manual",
@@ -134,6 +168,10 @@ function emptyLinea(): {
     productoId: "",
     servicioId: "",
     trabajadorId: "",
+    unitCode: DEFAULT_UNIT_CODE,
+    taxCode: DEFAULT_ITEM_TAX_CODE,
+    taxPercentage: "0",
+    discountPct: "0",
   }
 }
 
@@ -150,7 +188,8 @@ export function InvoiceForm({
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [serverError, setServerError] = useState<string | null>(null)
-  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const isArchived = initialFactura?.deleted_at != null
 
   const defaultValues: FacturaInput = useMemo(() => {
     if (initialFactura) {
@@ -159,6 +198,7 @@ export function InvoiceForm({
         fechaEmision: initialFactura.fecha_emision,
         estado: initialFactura.estado,
         notas: initialFactura.notas ?? "",
+        dianExcluded: initialFactura.dian_excluded ?? false,
         lineas: initialFactura.lineas.map((l) => ({
           id: l.id,
           tipo: (l.tipo as LineaTipo) ?? "manual",
@@ -168,6 +208,10 @@ export function InvoiceForm({
           descripcion: l.descripcion,
           cantidad: String(l.cantidad),
           precioUnitario: String(l.precio_unitario),
+          unitCode: l.unit_code || DEFAULT_UNIT_CODE,
+          taxCode: l.tax_code || DEFAULT_ITEM_TAX_CODE,
+          taxPercentage: String(l.tax_percentage ?? 0),
+          discountPct: String(l.discount_pct ?? 0),
         })),
       }
     }
@@ -176,6 +220,7 @@ export function InvoiceForm({
       fechaEmision: todayISO(),
       estado: "emitida",
       notas: "",
+      dianExcluded: false,
       lineas: [emptyLinea()],
     }
   }, [initialFactura])
@@ -260,6 +305,7 @@ export function InvoiceForm({
     fd.append("fechaEmision", data.fechaEmision)
     fd.append("estado", data.estado)
     if (data.notas) fd.append("notas", data.notas)
+    fd.append("dianExcluded", data.dianExcluded ? "true" : "false")
     fd.append("lineas", JSON.stringify(data.lineas))
 
     startTransition(async () => {
@@ -291,16 +337,28 @@ export function InvoiceForm({
     })
   }
 
-  const handleDelete = () => {
+  const handleArchive = () => {
+    if (!initialFactura) return
     startTransition(async () => {
-      const result: ActionResult = await deleteFacturaAction(
-        initialFactura!.id
-      )
+      const result: ActionResult = await deleteFacturaAction(initialFactura.id)
       if (result.ok) {
-        toast.success(result.message || "Factura eliminada")
+        toast.success(result.message || "Factura archivada")
         router.push("/invoices")
       } else {
-        toast.error(result.message || "Error al eliminar")
+        toast.error(result.message || "Error al archivar")
+      }
+    })
+  }
+
+  const handleRestore = () => {
+    if (!initialFactura) return
+    startTransition(async () => {
+      const result: ActionResult = await restoreFacturaAction(initialFactura.id)
+      if (result.ok) {
+        toast.success(result.message || "Factura restaurada")
+        router.refresh()
+      } else {
+        toast.error(result.message || "Error al restaurar")
       }
     })
   }
@@ -310,6 +368,18 @@ export function InvoiceForm({
 
   return (
     <>
+      {isArchived ? (
+        <div
+          role="status"
+          className="mb-4 flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300"
+        >
+          <Archive className="h-4 w-4 shrink-0" />
+          <p>
+            Esta factura está <strong>archivada</strong>. El formulario está
+            en modo lectura; restáurala para editarla.
+          </p>
+        </div>
+      ) : null}
       <Form {...form}>
         <form
           onSubmit={form.handleSubmit(onSubmit)}
@@ -658,11 +728,194 @@ export function InvoiceForm({
                         </div>
                       </div>
                     </div>
+
+                    <div className="mt-3 grid items-end gap-2 border-t pt-3 sm:grid-cols-12">
+                      <FormField
+                        control={form.control}
+                        name={`lineas.${index}.unitCode`}
+                        render={({ field: f }) => (
+                          <FormItem className="sm:col-span-3">
+                            <FormLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                              Unidad (DIAN)
+                            </FormLabel>
+                            <Select
+                              value={f.value || DEFAULT_UNIT_CODE}
+                              onValueChange={f.onChange}
+                              disabled={isPending}
+                            >
+                              <FormControl>
+                                <SelectTrigger className="w-full">
+                                  <SelectValue />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                {UNIT_CODE_OPTIONS.map((o) => (
+                                  <SelectItem key={o.value} value={o.value}>
+                                    {o.value} · {o.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name={`lineas.${index}.taxCode`}
+                        render={({ field: f }) => (
+                          <FormItem className="sm:col-span-3">
+                            <FormLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                              Tributo
+                            </FormLabel>
+                            <Select
+                              value={f.value || DEFAULT_ITEM_TAX_CODE}
+                              onValueChange={f.onChange}
+                              disabled={isPending}
+                            >
+                              <FormControl>
+                                <SelectTrigger className="w-full">
+                                  <SelectValue />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                {Object.entries(DIAN_TAX_CODES_ITEM).map(([k, v]) => (
+                                  <SelectItem key={k} value={k}>
+                                    {k} · {v}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name={`lineas.${index}.taxPercentage`}
+                        render={({ field: f }) => (
+                          <FormItem className="sm:col-span-3">
+                            <FormLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                              % Impuesto
+                            </FormLabel>
+                            <Select
+                              value={f.value || "0"}
+                              onValueChange={f.onChange}
+                              disabled={isPending}
+                            >
+                              <FormControl>
+                                <SelectTrigger className="w-full">
+                                  <SelectValue />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                {TAX_PERCENTAGE_OPTIONS.map((o) => (
+                                  <SelectItem key={o.value} value={o.value}>
+                                    {o.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name={`lineas.${index}.discountPct`}
+                        render={({ field: f }) => (
+                          <FormItem className="sm:col-span-3">
+                            <FormLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                              % Descuento
+                            </FormLabel>
+                            <FormControl>
+                              <Input
+                                type="text"
+                                inputMode="decimal"
+                                autoComplete="off"
+                                disabled={isPending}
+                                {...f}
+                                value={f.value ?? "0"}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
                   </div>
                 )
               })}
             </CardContent>
           </Card>
+
+          {canChangeStatus ? (
+            <Card>
+              <CardHeader className="flex flex-row items-center gap-2 pb-2">
+                <FileX className="h-4 w-4 text-muted-foreground" />
+                <CardTitle className="text-base">
+                  Facturación electrónica (DIAN)
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <FormField
+                  control={form.control}
+                  name="dianExcluded"
+                  render={({ field }) => {
+                    const checked = Boolean(field.value)
+                    const lockedForSent =
+                      mode === "edit" &&
+                      initialFactura?.dian_status !== undefined &&
+                      initialFactura.dian_status !== "no_enviada"
+                    return (
+                      <FormItem>
+                        <label
+                          className={cn(
+                            "flex items-start gap-3 rounded-md border p-3 transition-colors",
+                            checked
+                              ? "border-amber-500/40 bg-amber-500/5"
+                              : "border-border",
+                            lockedForSent && "cursor-not-allowed opacity-60",
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 h-4 w-4 rounded border-input accent-amber-600"
+                            checked={checked}
+                            disabled={isPending || lockedForSent}
+                            onChange={(e) =>
+                              field.onChange(e.currentTarget.checked)
+                            }
+                            aria-label="Marcar esta factura como interna"
+                          />
+                          <div className="flex-1 space-y-0.5">
+                            <p className="text-sm font-medium text-foreground">
+                              Factura interna (no se enviará a la DIAN)
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              Úsala para registrar cobros del día a día
+                              del negocio sin que se consideren factura
+                              electrónica. No genera CUFE ni PDF legal.
+                            </p>
+                            {lockedForSent ? (
+                              <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                                Esta factura ya fue emitida o rechazada
+                                por la DIAN, no se puede cambiar.
+                              </p>
+                            ) : null}
+                          </div>
+                        </label>
+                        <FormMessage />
+                      </FormItem>
+                    )
+                  }}
+                />
+              </CardContent>
+            </Card>
+          ) : null}
 
           <div className="grid gap-4 lg:grid-cols-3">
             <Card className="lg:col-span-2">
@@ -777,15 +1030,25 @@ export function InvoiceForm({
               Volver
             </Button>
             <div className="flex flex-col gap-2 sm:flex-row">
-              {mode === "edit" ? (
+              {mode === "edit" && isArchived ? (
+                <Button
+                  type="button"
+                  onClick={handleRestore}
+                  disabled={isPending}
+                >
+                  <ArchiveRestore className="mr-2 h-4 w-4" />
+                  Restaurar factura
+                </Button>
+              ) : null}
+              {mode === "edit" && !isArchived ? (
                 <Button
                   type="button"
                   variant="destructive"
-                  onClick={() => setDeleteOpen(true)}
+                  onClick={() => setArchiveOpen(true)}
                   disabled={isPending}
                 >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Eliminar
+                  <Archive className="mr-2 h-4 w-4" />
+                  Archivar factura
                 </Button>
               ) : null}
               {mode === "edit" ? (
@@ -798,7 +1061,11 @@ export function InvoiceForm({
                   Imprimir
                 </Button>
               ) : null}
-              <Button type="submit" disabled={isPending}>
+              <Button
+                type="submit"
+                disabled={isPending || isArchived}
+                title={isArchived ? "Restaura la factura para guardar cambios" : undefined}
+              >
                 {isPending ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -817,24 +1084,28 @@ export function InvoiceForm({
         </form>
       </Form>
 
-      {mode === "edit" ? (
-        <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+      {mode === "edit" && !isArchived ? (
+        <Dialog open={archiveOpen} onOpenChange={setArchiveOpen}>
           <DialogContent className="sm:max-w-sm">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
-                <Trash2 className="h-4 w-4 text-destructive" />
-                ¿Eliminar factura?
+                <Archive className="h-4 w-4 text-muted-foreground" />
+                ¿Archivar factura?
               </DialogTitle>
               <DialogDescription>
-                Se eliminará la factura <strong>{numero}</strong> y todas sus
-                líneas. Esta acción no se puede deshacer.
+                Vas a <strong>archivar</strong> la factura{" "}
+                <strong>{numero}</strong>. Desaparecerá del listado y del
+                resumen, pero sus <strong>líneas y el ingreso financiero
+                asociado se conservan intactos</strong>. Puedes restaurarla
+                después desde la lista de facturas con el filtro
+                «Mostrar archivadas».
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setDeleteOpen(false)}
+                onClick={() => setArchiveOpen(false)}
                 disabled={isPending}
               >
                 Cancelar
@@ -842,16 +1113,16 @@ export function InvoiceForm({
               <Button
                 type="button"
                 variant="destructive"
-                onClick={handleDelete}
+                onClick={handleArchive}
                 disabled={isPending}
               >
                 {isPending ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Eliminando…
+                    Archivando…
                   </>
                 ) : (
-                  "Eliminar definitivamente"
+                  "Archivar"
                 )}
               </Button>
             </DialogFooter>

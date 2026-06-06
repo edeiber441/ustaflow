@@ -1,6 +1,8 @@
 // Funciones puras — seguras para cliente y servidor.
 // No importes nada de "next/headers" ni "@/lib/supabase/server" aquí.
 
+import { format } from "date-fns"
+
 export type MembershipStatus = "active" | "expired" | "suspended" | "lifetime"
 
 export const MEMBERSHIP_PERIODS = [
@@ -18,9 +20,12 @@ export type PeriodValue =
   | "Personalizado"
 
 export function addDays(dateStr: string, days: number): string {
+  // Importante: parseamos la fecha como LOCAL (T00:00:00) y devolvemos
+  // con format(..., "yyyy-MM-dd") para evitar el off-by-one que introduce
+  // toISOString() en zonas horarias distintas a UTC.
   const d = new Date(dateStr + "T00:00:00")
   d.setDate(d.getDate() + days)
-  return d.toISOString().slice(0, 10)
+  return format(d, "yyyy-MM-dd")
 }
 
 export function endDateForPeriod(
@@ -43,7 +48,7 @@ export function membershipStatus(
       }
     | null
     | undefined,
-  today: string = new Date().toISOString().slice(0, 10)
+  today: string = format(new Date(), "yyyy-MM-dd")
 ): MembershipStatus {
   if (!profile) return "expired"
   if (!profile.is_active) return "suspended"

@@ -73,6 +73,10 @@ export function ProductsTable({
     setEditing(p)
     setDialogOpen(true)
   }
+  const handleDialogOpenChange = (next: boolean) => {
+    setDialogOpen(next)
+    if (!next) setEditing(undefined)
+  }
 
   return (
     <div className="space-y-4">
@@ -224,8 +228,9 @@ export function ProductsTable({
       </div>
 
       <ProductFormDialog
+        key={editing?.id ?? "new"}
         open={dialogOpen}
-        onOpenChange={setDialogOpen}
+        onOpenChange={handleDialogOpenChange}
         producto={editing as Producto | undefined}
         categorias={initialCategorias}
       />

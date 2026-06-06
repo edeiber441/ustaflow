@@ -48,6 +48,10 @@ export function ServicesTable({ initialServicios }: ServicesTableProps) {
     setEditing(s)
     setDialogOpen(true)
   }
+  const handleDialogOpenChange = (next: boolean) => {
+    setDialogOpen(next)
+    if (!next) setEditing(undefined)
+  }
 
   return (
     <div className="space-y-6">
@@ -158,8 +162,9 @@ export function ServicesTable({ initialServicios }: ServicesTableProps) {
       </div>
 
       <ServiceFormDialog
+        key={editing?.id ?? "new"}
         open={dialogOpen}
-        onOpenChange={setDialogOpen}
+        onOpenChange={handleDialogOpenChange}
         servicio={editing}
       />
     </div>

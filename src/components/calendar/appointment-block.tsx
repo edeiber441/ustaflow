@@ -1,7 +1,7 @@
 "use client"
 
 import { format } from "date-fns"
-import { Scissors, User } from "lucide-react"
+import { Check, Scissors, User } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getCitaColor } from "@/lib/calendar/cita-color"
 import type { Cita } from "@/types/database"
@@ -79,10 +79,22 @@ export function AppointmentBlock({
         >
           {time}
         </span>
-        <span
-          className={cn("h-1.5 w-1.5 shrink-0 rounded-full", palette.dot)}
-          aria-hidden
-        />
+        <div className="flex items-center gap-1">
+          {cita.estado === "completada" ? (
+            <span
+              className="inline-flex items-center gap-0.5 rounded-full bg-emerald-600/90 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-white"
+              title="Cita completada"
+              aria-label="Cita completada"
+            >
+              <Check className="h-2.5 w-2.5" />
+              OK
+            </span>
+          ) : null}
+          <span
+            className={cn("h-1.5 w-1.5 shrink-0 rounded-full", palette.dot)}
+            aria-hidden
+          />
+        </div>
       </div>
       <div
         className={cn(

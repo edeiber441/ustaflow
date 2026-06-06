@@ -14,7 +14,6 @@ import {
 import { Plus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Select,
   SelectContent,
@@ -28,6 +27,7 @@ import { MonthGrid } from "@/components/calendar/month-grid"
 import { AgendaView } from "@/components/calendar/agenda-view"
 import { ViewSwitcher, type CalendarViewMode } from "@/components/calendar/view-switcher"
 import { AppointmentFormDialog } from "@/components/calendar/appointment-form-dialog"
+import { CalendarShareButton } from "@/components/calendar/calendar-share-button"
 import {
   listCitasAction,
   listClientesForSelectAction,
@@ -42,6 +42,10 @@ interface CalendarViewProps {
   initialServicios: Servicio[]
   initialTrabajadores: Trabajador[]
   initialWeekStartISO: string
+  /** Token del tenant para el link público de reservas. */
+  bookingToken: string | null
+  /** URL absoluta del link público, ya armada con el host del request. */
+  bookingUrl: string
 }
 
 const FILTER_ALL = "__all__"
@@ -71,6 +75,8 @@ export function CalendarView({
   initialServicios,
   initialTrabajadores,
   initialWeekStartISO,
+  bookingToken,
+  bookingUrl,
 }: CalendarViewProps) {
   const router = useRouter()
   const [viewMode, setViewMode] = useState<CalendarViewMode>("week")
@@ -174,27 +180,24 @@ export function CalendarView({
     return citas.filter((c) => c.trabajador_id === filterTrabajador)
   }, [citas, filterTrabajador])
 
-  const showOnboarding =
-    clientes.length === 0 || trabajadores.length === 0 || servicios.length === 0
-
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <ViewSwitcher value={viewMode} onChange={handleViewChange} />
         {viewMode !== "agenda" ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              Filtrar por colaborador:
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
             <Select
               value={filterTrabajador}
               onValueChange={setFilterTrabajador}
             >
-              <SelectTrigger className="h-8 w-[200px] text-xs">
-                <SelectValue />
+              <SelectTrigger
+                id="filter-trabajador"
+                className="h-8 w-[200px] text-xs"
+              >
+                <SelectValue placeholder="Filtrar colaborador" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={FILTER_ALL}>Todos</SelectItem>
+                <SelectItem value={FILTER_ALL}>Todos los colaboradores</SelectItem>
                 {trabajadores.map((t) => (
                   <SelectItem key={t.id} value={t.id}>
                     {t.nombre}
@@ -203,6 +206,10 @@ export function CalendarView({
                 ))}
               </SelectContent>
             </Select>
+            <CalendarShareButton
+              initialToken={bookingToken}
+              initialUrl={bookingUrl}
+            />
           </div>
         ) : null}
       </div>
@@ -261,38 +268,8 @@ export function CalendarView({
         />
       ) : null}
 
-      {showOnboarding && viewMode === "week" ? (
-        <Card className="border-dashed bg-muted/20">
-          <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-            <div className="space-y-1">
-              <CardTitle className="text-base">Configura tu agenda</CardTitle>
-              <CardDescription>
-                Para agendar citas necesitas al menos un colaborador y un
-                servicio. Los clientes son opcionales.
-              </CardDescription>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {trabajadores.length === 0 ? (
-                <Button asChild variant="outline" size="sm">
-                  <a href="/workers">Crear colaborador</a>
-                </Button>
-              ) : null}
-              {servicios.length === 0 ? (
-                <Button asChild variant="outline" size="sm">
-                  <a href="/services">Crear servicio</a>
-                </Button>
-              ) : null}
-              {clientes.length === 0 ? (
-                <Button asChild variant="outline" size="sm">
-                  <a href="/clients">Crear cliente</a>
-                </Button>
-              ) : null}
-            </div>
-          </CardHeader>
-        </Card>
-      ) : null}
-
       <AppointmentFormDialog
+        key={editing?.id ?? "new"}
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         cita={editing}

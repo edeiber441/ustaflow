@@ -8,10 +8,16 @@ import {
   listFacturasAction,
 } from "./actions"
 
-export default async function InvoicesPage() {
+interface PageProps {
+  searchParams: Promise<{ archived?: string }>
+}
+
+export default async function InvoicesPage({ searchParams }: PageProps) {
   await requirePermission("invoices")
+  const sp = await searchParams
+  const showArchived = sp.archived === "1"
   const [facturas, clientes, summary] = await Promise.all([
-    listFacturasAction(),
+    listFacturasAction({ includeArchived: showArchived }),
     listClientesForFacturaAction(),
     getFacturasSummaryAction(),
   ])
@@ -23,7 +29,11 @@ export default async function InvoicesPage() {
         description="Crea, gestiona y da seguimiento a tus facturas."
       />
       <InvoicesSummary summary={summary} />
-      <InvoicesTable facturas={facturas} clientes={clientes} />
+      <InvoicesTable
+        facturas={facturas}
+        clientes={clientes}
+        showArchived={showArchived}
+      />
     </div>
   )
 }

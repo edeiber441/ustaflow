@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import { Loader2, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog"
 import {
   deleteServicioAction,
+  getServiceUsageAction,
   type ActionResult,
 } from "@/app/(dashboard)/services/actions"
 
@@ -27,6 +28,22 @@ interface DeleteServiceDialogProps {
 export function DeleteServiceDialog({ id, nombre }: DeleteServiceDialogProps) {
   const [open, setOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
+  const [usage, setUsage] = useState<{ citas: number; lineas: number } | null>(
+    null
+  )
+  const loadedFor = useRef<string | null>(null)
+  const loadingUsage = open && usage === null
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (next && loadedFor.current !== id) {
+      loadedFor.current = id
+      void getServiceUsageAction(id).then((u) => setUsage(u))
+    } else if (!next) {
+      setUsage(null)
+      loadedFor.current = null
+    }
+  }
 
   const handleDelete = () => {
     startTransition(async () => {
@@ -34,14 +51,18 @@ export function DeleteServiceDialog({ id, nombre }: DeleteServiceDialogProps) {
       if (result.ok) {
         toast.success(result.message || "Servicio eliminado")
         setOpen(false)
+        setUsage(null)
+        loadedFor.current = null
       } else {
         toast.error(result.message || "Error al eliminar")
       }
     })
   }
 
+  const hasRelations = (usage?.citas ?? 0) > 0 || (usage?.lineas ?? 0) > 0
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button
           variant="ghost"
@@ -60,11 +81,55 @@ export function DeleteServiceDialog({ id, nombre }: DeleteServiceDialogProps) {
             deshacer.
           </DialogDescription>
         </DialogHeader>
+
+        {loadingUsage ? (
+          <div
+            className="flex items-center gap-2 text-xs text-muted-foreground"
+            role="status"
+          >
+            <Loader2 className="h-3 w-3 animate-spin" />
+            Comprobando registros relacionados…
+          </div>
+        ) : usage ? (
+          <div
+            className="rounded-md border border-border bg-muted/30 p-3 text-xs"
+            role="status"
+          >
+            {hasRelations ? (
+              <>
+                <p className="font-medium text-foreground">
+                  Registros asociados encontrados
+                </p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
+                  {usage.citas > 0 ? (
+                    <li>
+                      {usage.citas} cita{usage.citas === 1 ? "" : "s"}
+                    </li>
+                  ) : null}
+                  {usage.lineas > 0 ? (
+                    <li>
+                      {usage.lineas} línea{usage.lineas === 1 ? "" : "s"} de
+                      factura
+                    </li>
+                  ) : null}
+                </ul>
+                <p className="mt-2 text-muted-foreground">
+                  Marca el servicio como &quot;Inactivo&quot; en su lugar.
+                </p>
+              </>
+            ) : (
+              <p className="text-muted-foreground">
+                No tiene citas ni líneas de factura asociadas.
+              </p>
+            )}
+          </div>
+        ) : null}
+
         <DialogFooter>
           <Button
             type="button"
             variant="outline"
-            onClick={() => setOpen(false)}
+            onClick={() => handleOpenChange(false)}
             disabled={isPending}
           >
             Cancelar
@@ -73,7 +138,7 @@ export function DeleteServiceDialog({ id, nombre }: DeleteServiceDialogProps) {
             type="button"
             variant="destructive"
             onClick={handleDelete}
-            disabled={isPending}
+            disabled={isPending || loadingUsage || hasRelations}
           >
             {isPending ? (
               <>

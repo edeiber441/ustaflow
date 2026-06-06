@@ -1,7 +1,7 @@
 "use client"
 
-import { useState, useTransition } from "react"
-import { startOfMonth } from "date-fns"
+import { useRef, useState, useTransition } from "react"
+import { format, startOfMonth } from "date-fns"
 import { BadgePercent, UserCircle2, Users } from "lucide-react"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -46,12 +46,17 @@ export function ComissionsView({
   const [range, setRange] = useState<PeriodRange>(initialRange ?? defaultRange())
   const [summary, setSummary] = useState<ComisionesSummary>(initialSummary)
   const [isPending, startTransition] = useTransition()
+  // Guarda contra race condition: si el usuario cambia de periodo rápido,
+  // la respuesta más vieja podría llegar después y pisar la actual.
+  const requestId = useRef(0)
 
   function refresh(target: PeriodRange) {
-    const from = target.from.toISOString().slice(0, 10)
-    const to = target.to.toISOString().slice(0, 10)
+    const myId = ++requestId.current
+    const from = format(target.from, "yyyy-MM-dd")
+    const to = format(target.to, "yyyy-MM-dd")
     startTransition(async () => {
       const next = await listComisionesAction(from, to)
+      if (myId !== requestId.current) return
       setSummary(next)
     })
   }

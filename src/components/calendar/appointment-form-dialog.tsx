@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useTransition } from "react"
+import { useEffect, useMemo, useState, useTransition } from "react"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { format } from "date-fns"
@@ -84,33 +84,41 @@ export function AppointmentFormDialog({
   const [serverError, setServerError] = useState<string | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
 
-  const defaultValues: CitaInput = cita
-    ? {
-        fecha: format(new Date(cita.fecha_hora_inicio), "yyyy-MM-dd"),
-        horaInicio: timeOf(cita.fecha_hora_inicio),
-        horaFin: timeOf(cita.fecha_hora_fin),
-        clienteId: cita.cliente_id ?? undefined,
-        trabajadorId: cita.trabajador_id ?? "",
-        servicioId: cita.servicio_id ?? "",
-        estado: cita.estado,
-        titulo: cita.titulo ?? "",
-        notas: cita.notas ?? "",
-      }
-    : {
-        fecha: initialDate ? ymd(initialDate) : ymd(new Date()),
-        horaInicio: initialHour != null
-          ? `${String(initialHour).padStart(2, "0")}:00`
-          : "09:00",
-        horaFin: initialHour != null
-          ? `${String(Math.min(23, initialHour + 1)).padStart(2, "0")}:00`
-          : "10:00",
-        clienteId: undefined,
-        trabajadorId: "",
-        servicioId: "",
-        estado: "agendada",
-        titulo: "",
-        notas: "",
-      }
+  const defaultValues: CitaInput = useMemo(
+    () =>
+      cita
+        ? {
+            fecha: format(new Date(cita.fecha_hora_inicio), "yyyy-MM-dd"),
+            horaInicio: timeOf(cita.fecha_hora_inicio),
+            horaFin: timeOf(cita.fecha_hora_fin),
+            clienteId: cita.cliente_id ?? undefined,
+            trabajadorId: cita.trabajador_id ?? "",
+            servicioId: cita.servicio_id ?? "",
+            estado: cita.estado,
+            titulo: cita.titulo ?? "",
+            notas: cita.notas ?? "",
+          }
+        : {
+            fecha: initialDate ? ymd(initialDate) : ymd(new Date()),
+            horaInicio:
+              initialHour != null
+                ? `${String(initialHour).padStart(2, "0")}:00`
+                : "09:00",
+            horaFin:
+              initialHour != null
+                ? `${String(Math.min(23, initialHour + 1)).padStart(2, "0")}:00`
+                : "10:00",
+            clienteId: undefined,
+            trabajadorId: "",
+            servicioId: "",
+            estado: "agendada",
+            titulo: "",
+            notas: "",
+          },
+    // Solo recalcular cuando cambia la cita, la fecha inicial o la hora inicial.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intencional: solo en cambio de "identidad" del registro
+    [cita?.id, cita?.fecha_hora_inicio, cita?.fecha_hora_fin, initialDate, initialHour]
+  )
 
   const form = useForm<CitaInput>({
     resolver: zodResolver(citaSchema),

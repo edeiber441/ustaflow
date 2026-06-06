@@ -5,6 +5,7 @@ import {
   Calendar,
   FileText,
   Package,
+  Settings as SettingsIcon,
   Sparkles,
   UserCog,
   Users,
@@ -85,6 +86,13 @@ const moduleCards: ModuleCard[] = [
     href: "/commissions",
     icon: BadgePercent,
     module: "commissions",
+  },
+  {
+    title: "Configuración",
+    description: "Identidad del negocio, equipo, integraciones y membresía.",
+    href: "/settings",
+    icon: SettingsIcon,
+    module: null,
   },
 ]
 

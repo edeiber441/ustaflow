@@ -62,7 +62,8 @@ const trabajadoresColumns: XLSXColumn<Trabajador>[] = [
   { header: "Nombre", key: "nombre" },
   { header: "Email", key: "email" },
   { header: "Teléfono", key: "telefono" },
-  { header: "Comisión (%)", key: "comision_pct" },
+  { header: "Comisión servicio (%)", key: "comision_pct_servicio" },
+  { header: "Comisión producto (%)", key: "comision_pct_producto" },
   { header: "Activo", key: "activo", format: (r) => (r.activo ? "Sí" : "No") },
   { header: "Con acceso", key: "user_id", format: (r) => (r.user_id ? "Sí" : "No") },
 ]
@@ -100,12 +101,9 @@ const facturasColumns: XLSXColumn<FacturaRow>[] = [
   { header: "ID", key: "id" },
   { header: "Número", key: "numero" },
   { header: "Fecha emisión", key: "fecha_emision" },
-  { header: "Fecha vencimiento", key: "fecha_vencimiento" },
   { header: "Cliente", key: "cliente_nombre" },
   { header: "Estado", key: "estado" },
   { header: "Subtotal", key: "subtotal" },
-  { header: "Tasa impuesto", key: "tasa_impuesto" },
-  { header: "Impuestos", key: "impuestos" },
   { header: "Total", key: "total" },
   { header: "Notas", key: "notas" },
 ]

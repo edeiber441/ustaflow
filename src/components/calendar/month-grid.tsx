@@ -12,7 +12,7 @@ import {
   startOfWeek,
 } from "date-fns"
 import { es } from "date-fns/locale"
-import { Plus } from "lucide-react"
+import { Check, Plus } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getCitaColor } from "@/lib/calendar/cita-color"
 import type { Cita, Servicio, Trabajador } from "@/types/database"
@@ -191,15 +191,22 @@ export function MonthGrid({
                           palette.bg,
                           "hover:brightness-95",
                           palette.text,
+                          c.estado === "completada" && "opacity-70",
                         )}
                         title={`${hora} · ${servicioNombre ?? "Sin servicio"}${
                           clienteNombre ? ` · ${clienteNombre}` : ""
-                        }`}
+                        } · ${c.estado}`}
                       >
                         <span className="shrink-0 font-mono tabular-nums">{hora}</span>
                         <span className="min-w-0 flex-1 truncate font-medium">
                           {clienteNombre ?? servicioNombre ?? "Sin cliente"}
                         </span>
+                        {c.estado === "completada" ? (
+                          <Check
+                            className="h-2.5 w-2.5 shrink-0 text-emerald-700 dark:text-emerald-300"
+                            aria-label="Cita completada"
+                          />
+                        ) : null}
                       </button>
                     )
                   })}

@@ -39,6 +39,14 @@ export function CategoriesSection({
     setDialogOpen(true)
   }
 
+  // Al CERRAR, limpiamos `editing`. Así el trigger interno "Nueva categoría"
+  // siempre reabre en modo CREAR (antes reusaba la última categoría editada
+  // y, peor, la habría ACTUALIZADO al guardar).
+  const handleDialogOpenChange = (next: boolean) => {
+    setDialogOpen(next)
+    if (!next) setEditing(undefined)
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -51,11 +59,12 @@ export function CategoriesSection({
             Agrupa tus productos para filtrarlos y encontrarlos más rápido.
           </p>
         </div>
-        <CategoryFormDialog
-          open={dialogOpen}
-          onOpenChange={setDialogOpen}
-          categoria={editing}
-        />
+      <CategoryFormDialog
+        key={editing?.id ?? "new"}
+        open={dialogOpen}
+        onOpenChange={handleDialogOpenChange}
+        categoria={editing}
+      />
       </div>
 
       <div className="overflow-hidden rounded-lg border border-border bg-card">

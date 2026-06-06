@@ -1,4 +1,4 @@
-import { Bell, HelpCircle } from "lucide-react"
+import { HelpCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -10,6 +10,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { SignOutButton } from "@/components/auth/sign-out-button"
+import { MobileMenuTrigger } from "@/components/layout/mobile-nav-provider"
+import { NotificationBellServer } from "@/components/notifications/notification-bell-server"
 import { getCurrentUser } from "@/lib/supabase/user"
 import { getGreetingName } from "@/lib/branding/greeting"
 import { getBranding } from "@/lib/branding/server"
@@ -26,18 +28,19 @@ export async function Header() {
     .toUpperCase()
 
   return (
-    <header className="flex h-16 items-center justify-between border-b border-border bg-card px-6 md:px-16">
-      <div className="flex items-center gap-3 text-sm text-muted-foreground">
+    <header className="flex h-16 items-center justify-between gap-2 border-b border-border bg-card px-4 md:px-16">
+      <div className="flex items-center gap-3 md:gap-4 text-sm text-muted-foreground min-w-0">
+        <MobileMenuTrigger />
         {branding.logoUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={branding.logoUrl}
             alt={branding.businessName ?? "Logo"}
-            className="h-7 w-7 rounded-md border border-border object-contain"
+            className="h-11 w-11 shrink-0 rounded-lg border border-border object-contain bg-surface-container-low"
           />
         ) : null}
         {branding.businessName ? (
-          <span className="font-label-md text-foreground">
+          <span className="truncate text-base font-semibold text-foreground">
             {branding.businessName}
           </span>
         ) : (
@@ -46,14 +49,7 @@ export async function Header() {
       </div>
 
       <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Notificaciones"
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <Bell className="h-4 w-4" />
-        </Button>
+        <NotificationBellServer />
         <Button
           variant="ghost"
           size="icon"

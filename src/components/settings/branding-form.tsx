@@ -4,7 +4,7 @@ import { useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { ImageIcon, Loader2, Trash2, Upload } from "lucide-react"
+import { ImageIcon, Loader2, MessageCircle, Trash2, Upload } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -18,8 +18,19 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { BRAND_COLOR_OPTIONS, type BrandColor } from "@/lib/branding/colors"
+import {
+  DOCUMENT_TYPE_OPTIONS,
+  type DocumentType,
+} from "@/types/database"
 import {
   brandingSchema,
   validateLogoFile,
@@ -36,6 +47,10 @@ interface BrandingFormProps {
   ownerDisplayName: string | null
   brandColor: BrandColor
   logoUrl: string | null
+  ownerDocumentType: string | null
+  ownerDocumentNumber: string | null
+  /** WhatsApp del Owner en formato internacional SIN "+" (migración 024). */
+  whatsappNumber: string | null
 }
 
 export function BrandingForm({
@@ -43,6 +58,9 @@ export function BrandingForm({
   ownerDisplayName,
   brandColor,
   logoUrl,
+  ownerDocumentType,
+  ownerDocumentNumber,
+  whatsappNumber,
 }: BrandingFormProps) {
   const router = useRouter()
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -57,6 +75,12 @@ export function BrandingForm({
       businessName: businessName ?? "",
       ownerDisplayName: ownerDisplayName ?? "",
       brandColor,
+      ownerDocumentType: (ownerDocumentType ?? "") as
+        | DocumentType
+        | ""
+        | undefined,
+      ownerDocumentNumber: ownerDocumentNumber ?? "",
+      whatsappNumber: whatsappNumber ?? "",
     },
   })
 
@@ -65,6 +89,9 @@ export function BrandingForm({
     fd.append("businessName", data.businessName ?? "")
     fd.append("ownerDisplayName", data.ownerDisplayName)
     fd.append("brandColor", data.brandColor)
+    fd.append("ownerDocumentType", data.ownerDocumentType ?? "")
+    fd.append("ownerDocumentNumber", data.ownerDocumentNumber ?? "")
+    fd.append("whatsappNumber", data.whatsappNumber ?? "")
 
     startTransition(async () => {
       const result = await updateBrandingAction(fd)
@@ -145,7 +172,7 @@ export function BrandingForm({
         <div className="flex-1 space-y-2">
           <p className="text-sm font-medium text-foreground">Logo del negocio</p>
           <p className="text-xs text-muted-foreground">
-            PNG, JPG, WebP o SVG. Máximo 2 MB. Se mostrará en la cabecera del
+            PNG, JPG, WebP o SVG. Máximo 5 MB. Se mostrará en la cabecera del
             panel y en la página pública de reservas.
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -203,7 +230,7 @@ export function BrandingForm({
                 <FormLabel>Nombre del negocio</FormLabel>
                 <FormControl>
                   <Input
-                    placeholder="Ej. Barbería El Chorro"
+                    placeholder="Ej. Mi Negocio"
                     autoComplete="off"
                     disabled={isPending}
                     {...field}
@@ -294,6 +321,98 @@ export function BrandingForm({
               </FormItem>
             )}
           />
+
+          <div className="space-y-2 rounded-md border border-dashed bg-muted/30 p-3">
+            <p className="text-xs font-medium text-foreground">
+              Documento del dueño (opcional)
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Se muestra en la cabecera de tus facturas como identificación
+              fiscal cuando tu negocio no tiene NIT propio. Si tienes NIT
+              configurado, ese tiene prioridad.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-[180px_1fr]">
+              <FormField
+                control={form.control}
+                name="ownerDocumentType"
+                render={({ field }) => (
+                  <FormItem>
+                    <Select
+                      onValueChange={field.onChange}
+                      value={field.value || "__none__"}
+                      disabled={isPending}
+                    >
+                      <FormControl>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Tipo de doc." />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="__none__">
+                          — Sin documento —
+                        </SelectItem>
+                        {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.value} · {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="ownerDocumentNumber"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormControl>
+                      <Input
+                        placeholder="Número (sin puntos ni comas)"
+                        autoComplete="off"
+                        disabled={isPending}
+                        {...field}
+                        value={field.value ?? ""}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-md border border-dashed bg-muted/30 p-3">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <MessageCircle className="h-3.5 w-3.5" />
+              Tu WhatsApp (opcional)
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Lo usamos para abrir WhatsApp con un mensaje pre-escrito cuando
+              recibes una reserva. No se envía automáticamente — tú decides si
+              mandarlo.
+            </p>
+            <FormField
+              control={form.control}
+              name="whatsappNumber"
+              render={({ field }) => (
+                <FormItem>
+                  <FormControl>
+                    <Input
+                      placeholder="Ej. 573001234567 (con código de país, sin +)"
+                      inputMode="tel"
+                      autoComplete="off"
+                      disabled={isPending}
+                      {...field}
+                      value={field.value ?? ""}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
 
           <div className="flex justify-end">
             <Button type="submit" disabled={isPending}>

@@ -38,9 +38,7 @@ const pctString = (label: string) =>
 /**
  * Esquema del colaborador (post migración 008):
  *  - Dos comisiones diferenciadas: servicio y producto.
- *  - `comision_pct` legacy se conserva en la DB pero el form solo emite los
- *    dos nuevos. En la normalización, si los nuevos son 0 y el legacy tiene
- *    valor, se respeta el legacy.
+ *  - El campo legacy `comision_pct` (v1) se eliminó en la migración 021.
  */
 export const trabajadorSchema = z.object({
   nombre: z
@@ -62,12 +60,14 @@ export function normalizeTrabajador(data: TrabajadorInput): {
   telefono: string | null
   comision_pct_servicio: number
   comision_pct_producto: number
-  /** Mantenido por compat: la DB lo acepta pero la UI ya no lo edita. */
-  comision_pct: number
   activo: boolean
 } {
-  const comision_pct_servicio = parseFloat(data.comision_pct_servicio)
-  const comision_pct_producto = parseFloat(data.comision_pct_producto)
+  // Redondeo explícito a 2 decimales para evitar errores de coma flotante
+  // (e.g. 0.1 + 0.2 = 0.30000000000000004) que la columna numeric(5,2)
+  // truncaría al guardar y se vería diferente al recargar.
+  const round2 = (v: number) => Math.round(v * 100) / 100
+  const comision_pct_servicio = round2(parseFloat(data.comision_pct_servicio))
+  const comision_pct_producto = round2(parseFloat(data.comision_pct_producto))
   return {
     nombre: data.nombre,
     email: data.email && data.email.length > 0 ? data.email : null,
@@ -75,8 +75,6 @@ export function normalizeTrabajador(data: TrabajadorInput): {
       data.telefono && data.telefono.length > 0 ? data.telefono : null,
     comision_pct_servicio,
     comision_pct_producto,
-    // Por compat: mantenemos el campo legacy sincronizado con el de servicio
-    comision_pct: comision_pct_servicio,
     activo: data.activo === "true",
   }
 }

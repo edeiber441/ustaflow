@@ -44,6 +44,7 @@ next-env.d.ts
 /ustaflow             # carpeta duplicada accidental (legacy)
 .stitch-dump/         # descarga de los HTMLs/imágenes de Stitch (referencia de diseño)
 opencode.json         # config de MCP servers (incluye API key de Stitch)
+scripts/              # smoke tests locales (Alegra, Factus…) — no se despliegan
 
 # editor
 .vscode/

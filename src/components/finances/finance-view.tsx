@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useState, useTransition } from "react"
+import { useCallback, useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
+import { format } from "date-fns"
 
 import { PeriodToolbar, type PeriodRange } from "@/components/shared/period-toolbar"
 import { FinanceSummary } from "@/components/finances/finance-summary"
@@ -45,15 +46,25 @@ export function FinanceView({
   const [productos] = useState<Producto[]>(initialProductos)
   const [, startTransition] = useTransition()
 
+  // FIX (race condition): cada refresh recibe un id incremental. Solo la
+  // respuesta del refresh MÁS RECIENTE puede escribir el estado. Si el
+  // usuario cambia de mes rápido, las respuestas tardías se descartan en
+  // lugar de pisar el periodo ya seleccionado.
+  const requestId = useRef(0)
+
   const refresh = useCallback(
     async (target: PeriodRange) => {
-      const from = target.from.toISOString().slice(0, 10)
-      const to = target.to.toISOString().slice(0, 10)
+      const myId = ++requestId.current
+      // FIX (UTC): fecha en zona local, no toISOString().
+      const from = format(target.from, "yyyy-MM-dd")
+      const to = format(target.to, "yyyy-MM-dd")
       const [nextMov, nextSummary, nextTrend] = await Promise.all([
         listMovimientosAction(from, to),
         getMonthSummaryAction(from, to),
         getMonthlyTrendAction(6),
       ])
+      // Descartar si llegó una petición más nueva mientras esperábamos.
+      if (myId !== requestId.current) return
       setMovimientos(nextMov)
       setSummary(nextSummary)
       setTrend(nextTrend)
@@ -63,13 +74,19 @@ export function FinanceView({
 
   const handleRangeChange = (next: PeriodRange) => {
     setRange(next)
+    // FIX (#4): refresh() ya re-trae todo vía server actions y hace setState;
+    // router.refresh() repetía las mismas queries del RSC. Lo quitamos.
     startTransition(() => {
-      refresh(next).then(() => router.refresh())
+      void refresh(next)
     })
   }
 
   const handleChanged = () => {
-    refresh(range).then(() => router.refresh())
+    // Tras crear/editar/eliminar un movimiento, refrescamos el periodo
+    // actual y también el RSC (para mantener server y client en sync).
+    startTransition(() => {
+      refresh(range).then(() => router.refresh())
+    })
   }
 
   return (

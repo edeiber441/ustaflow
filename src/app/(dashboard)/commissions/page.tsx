@@ -1,4 +1,4 @@
-import { startOfMonth } from "date-fns"
+import { format, startOfMonth } from "date-fns"
 import { PageHeader } from "@/components/shared/page-header"
 import { ComissionsView } from "@/components/commissions/commissions-view"
 import { requirePermission, isOwner } from "@/lib/auth/roles"
@@ -14,8 +14,8 @@ export default async function CommissionsPage() {
   const range: PeriodRange = { from, to, preset: "month", anchor: from }
 
   const summary = await listComisionesAction(
-    from.toISOString().slice(0, 10),
-    to.toISOString().slice(0, 10),
+    format(from, "yyyy-MM-dd"),
+    format(to, "yyyy-MM-dd"),
   )
 
   return (

@@ -1,4 +1,9 @@
 import { z } from "zod"
+import {
+  DEFAULT_ITEM_TAX_CODE,
+  DEFAULT_UNIT_CODE,
+  DIAN_TAX_CODES_ITEM,
+} from "@/lib/dian/codes"
 
 /** Estados permitidos de factura (post migración 008). */
 export const ESTADOS_FACTURA = ["emitida", "pagada", "no_pagada"] as const
@@ -46,6 +51,39 @@ export const facturaLineaSchema = z
         "Precio inválido"
       )
       .refine((v) => parseFloat(v) >= 0, "No puede ser negativo"),
+    /**
+     * Código DIAN de unidad de medida. El form siempre envía un string
+     * (aunque sea vacío). Si llega vacío, `normalizeFactura` aplica el default.
+     */
+    unitCode: z.string().max(8).optional(),
+    /** Código DIAN de tributo (default "01" = IVA). */
+    taxCode: z
+      .enum(Object.keys(DIAN_TAX_CODES_ITEM) as [string, ...string[]])
+      .optional(),
+    /** Porcentaje de impuesto (0 = exento, 19 = IVA 19%, etc.). */
+    taxPercentage: z
+      .string()
+      .optional()
+      .refine(
+        (v) => v === undefined || /^\d+(\.\d{1,2})?$/.test(v.trim()),
+        "% de impuesto inválido"
+      )
+      .refine(
+        (v) => v === undefined || (parseFloat(v) >= 0 && parseFloat(v) <= 100),
+        "Debe estar entre 0 y 100"
+      ),
+    /** Porcentaje de descuento sobre la base gravable (0-100). */
+    discountPct: z
+      .string()
+      .optional()
+      .refine(
+        (v) => v === undefined || /^\d+(\.\d{1,2})?$/.test(v.trim()),
+        "% de descuento inválido"
+      )
+      .refine(
+        (v) => v === undefined || (parseFloat(v) >= 0 && parseFloat(v) <= 100),
+        "Debe estar entre 0 y 100"
+      ),
   })
   .superRefine((data, ctx) => {
     if (data.tipo === "producto" && !data.productoId) {
@@ -98,6 +136,12 @@ export const facturaSchema = z.object({
     .max(500, "Máximo 500 caracteres")
     .optional()
     .or(z.literal("")),
+  /**
+   * `true` = factura interna del negocio; no se envía a la DIAN.
+   * El form lo envía como boolean (`data.dianExcluded`) y la server
+   * action lo convierte desde string ("true"/"false") antes de validar.
+   */
+  dianExcluded: z.boolean(),
   lineas: z
     .array(facturaLineaSchema)
     .min(1, "Agrega al menos una línea"),
@@ -130,6 +174,7 @@ export function normalizeFactura(data: FacturaInput): {
   fecha_emision: string
   estado: EstadoFacturaUI
   notas: string | null
+  dian_excluded: boolean
   lineas: {
     id?: string
     tipo: LineaTipo
@@ -141,6 +186,10 @@ export function normalizeFactura(data: FacturaInput): {
     precio_unitario: number
     subtotal: number
     orden: number
+    unit_code: string
+    tax_code: string
+    tax_percentage: number
+    discount_pct: number
   }[]
   subtotal: number
   total: number
@@ -152,6 +201,7 @@ export function normalizeFactura(data: FacturaInput): {
     fecha_emision: data.fechaEmision,
     estado: data.estado,
     notas: data.notas && data.notas.length > 0 ? data.notas : null,
+    dian_excluded: Boolean(data.dianExcluded),
     lineas: data.lineas.map((l, idx) => ({
       id: l.id,
       tipo: l.tipo,
@@ -164,6 +214,10 @@ export function normalizeFactura(data: FacturaInput): {
       subtotal:
         Math.round(parseFloat(l.cantidad) * parseFloat(l.precioUnitario) * 100) / 100,
       orden: idx,
+      unit_code: l.unitCode || DEFAULT_UNIT_CODE,
+      tax_code: l.taxCode || DEFAULT_ITEM_TAX_CODE,
+      tax_percentage: parseFloat(l.taxPercentage || "0"),
+      discount_pct: parseFloat(l.discountPct || "0"),
     })),
     subtotal: totals.subtotal,
     total: totals.total,

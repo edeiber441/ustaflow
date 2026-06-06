@@ -141,8 +141,42 @@ export async function deleteTrabajadorAction(id: string): Promise<ActionResult> 
     .eq("tenant_id", tenantId)
   if (error) {
     console.error("deleteTrabajadorAction", error)
+    if (error.code === "23503") {
+      return {
+        ok: false,
+        message:
+          "No se puede eliminar el colaborador porque tiene citas o líneas de factura asociadas. Marca al colaborador como 'Inactivo' en su lugar.",
+      }
+    }
     return { ok: false, message: error.message }
   }
   revalidatePath("/workers")
   return { ok: true, message: "Colaborador eliminado." }
+}
+
+/** Conteos de uso del colaborador (citas + líneas de factura) para el dialog de borrado. */
+export async function getWorkerUsageAction(
+  id: string
+): Promise<{ citas: number; lineas: number }> {
+  const session = await getSession()
+  const tenantId = session?.tenantId
+  if (!tenantId) return { citas: 0, lineas: 0 }
+  if (!(await hasPermission("workers"))) return { citas: 0, lineas: 0 }
+
+  const supabase = await createClient()
+  const [citaRes, lineaRes] = await Promise.all([
+    supabase
+      .from("citas")
+      .select("id", { count: "exact", head: true })
+      .eq("tenant_id", tenantId)
+      .eq("trabajador_id", id),
+    supabase
+      .from("factura_lineas")
+      .select("id", { count: "exact", head: true })
+      .eq("trabajador_id", id),
+  ])
+  return {
+    citas: citaRes.count ?? 0,
+    lineas: lineaRes.count ?? 0,
+  }
 }

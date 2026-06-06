@@ -1,6 +1,8 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
+import { randomUUID } from "node:crypto"
+import { format } from "date-fns"
 import { isAdmin } from "@/lib/auth/roles"
 import { endDateForPeriod } from "@/lib/auth/membership"
 import { generatePassword } from "@/lib/auth/password"
@@ -73,15 +75,43 @@ function mapUser(u: {
   }
 }
 
+/** Itera todas las páginas de listUsers (cada `perPage` usuarios).
+ *  Antes se truncaba silenciosamente al llegar a 200. */
+async function listAllAuthUsers(
+  admin: ReturnType<typeof createAdminClient>
+): Promise<
+  Array<{
+    id: string
+    email?: string
+    user_metadata?: Record<string, unknown> | null
+    app_metadata?: Record<string, unknown> | null
+    created_at: string
+    last_sign_in_at?: string | null
+  }>
+> {
+  const perPage = 200
+  const maxPages = 50 // salvaguarda: 50 * 200 = 10k usuarios
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const collected: any[] = []
+  for (let page = 1; page <= maxPages; page++) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const res: any = await admin.auth.admin.listUsers({ page, perPage })
+    if (res.error) {
+      console.error("listAllAuthUsers:", res.error)
+      break
+    }
+    const users = res.data?.users ?? []
+    if (users.length === 0) break
+    collected.push(...users)
+    if (users.length < perPage) break
+  }
+  return collected as never
+}
+
 export async function listUsersAction(): Promise<AdminUser[]> {
   await assertAdmin()
   const admin = createAdminClient()
-  const { data, error } = await admin.auth.admin.listUsers({ perPage: 200 })
-  if (error) {
-    console.error("listUsersAction:", error)
-    return []
-  }
-  const users = data?.users ?? []
+  const users = await listAllAuthUsers(admin)
   if (users.length === 0) return []
 
   // Traer todos los perfiles de una sola query
@@ -137,7 +167,7 @@ export async function createClientUserAction(
   }
 
   // 2) Crear el perfil con la membresía inicial
-  const today = new Date().toISOString().slice(0, 10)
+  const today = format(new Date(), "yyyy-MM-dd")
   const membershipEndDate = endDateForPeriod(
     parsed.data.initialPeriod,
     today
@@ -156,6 +186,52 @@ export async function createClientUserAction(
     // Si falla el perfil, intentar borrar el usuario creado para no dejar inconsistencia
     await admin.auth.admin.deleteUser(created.user.id)
     return { ok: false, message: `Usuario creado pero falló el perfil: ${profileError.message}` }
+  }
+
+  // 3) Crear el tenant (negocio) y linkearlo al profile.
+  //    ANTES este paso no existía y dejaba a los usuarios recién creados
+  //    sin tenant → `getCurrentTenantId()` devolvía null → "no se puede
+  //    determinar el negocio" al intentar guardar la configuración.
+  //    El service role bypasea RLS; lo necesitamos porque aún no hay
+  //    auth_tenant_id para el usuario nuevo.
+  const { data: newTenant, error: tenantError } = await admin
+    .from("tenants")
+    .insert({
+      owner_id: created.user.id,
+      business_name: parsed.data.businessName,
+      membership_start_date: today,
+      membership_end_date: membershipEndDate,
+      membership_period: parsed.data.initialPeriod,
+      is_active: true,
+      notes: parsed.data.notes || null,
+      public_booking_token: randomUUID(),
+    })
+    .select("id")
+    .single()
+
+  if (tenantError || !newTenant) {
+    // Rollback: borrar profile + usuario para no dejar inconsistencia.
+    await admin.from("profiles").delete().eq("user_id", created.user.id)
+    await admin.auth.admin.deleteUser(created.user.id)
+    return {
+      ok: false,
+      message: `No se pudo crear el negocio: ${tenantError?.message ?? "error desconocido"}`,
+    }
+  }
+
+  // 4) Linkear el profile con el tenant y setear role='owner'.
+  const { error: linkError } = await admin
+    .from("profiles")
+    .update({ tenant_id: newTenant.id, role: "owner" })
+    .eq("user_id", created.user.id)
+
+  if (linkError) {
+    // No es fatal: el usuario existe, tiene tenant, y `getCurrentTenantId`
+    // tiene un fallback por `tenants.owner_id`. Pero logueamos.
+    console.error(
+      "[createClientUserAction] falló al linkear profile.tenant_id:",
+      linkError.message,
+    )
   }
 
   revalidatePath("/admin/usuarios")
@@ -205,7 +281,7 @@ export async function updateMembershipAction(
       .maybeSingle()
     const start =
       (existing?.membership_start_date as string | undefined) ??
-      new Date().toISOString().slice(0, 10)
+      format(new Date(), "yyyy-MM-dd")
     membershipEndDate = endDateForPeriod(parsed.data.period, start)
   }
 
@@ -258,12 +334,10 @@ export async function sendPasswordResetEmailAction(
   if (getErr || !target?.user?.email) {
     return { ok: false, message: "Usuario sin email válido." }
   }
-  const redirectTo =
-    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ||
-    (typeof process !== "undefined" ? "" : "")
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ?? ""
   const { error } = await admin.auth.resetPasswordForEmail(
     target.user.email,
-    redirectTo ? { redirectTo: `${redirectTo}/login` } : undefined
+    appUrl ? { redirectTo: `${appUrl}/login` } : undefined
   )
   if (error) {
     return { ok: false, message: error.message }
@@ -366,52 +440,84 @@ export async function deleteClientUserAction(
   return { ok: true, message: "Usuario eliminado." }
 }
 
-/** Devuelve el token de booking de un usuario. Si no existe, lo genera. */
+/**
+ * Devuelve el token de booking del tenant asociado al usuario.
+ * Si no existe, lo genera. Escribe en `tenants.public_booking_token`
+ * (la columna que SÍ consulta el RPC `get_business_by_booking_token`).
+ *
+ * Bug histórico: la versión previa escribía en `profiles.public_booking_token`
+ * (columna legacy de migración 004). El RPC lee de `tenants`, así que los
+ * tokens generados por esta acción quedaban huérfanos — el link siempre
+ * caía al fallback `gen_random_uuid()` de la migración 005.
+ */
 export async function ensureBookingTokenAction(
   userId: string
 ): Promise<{ ok: boolean; token?: string; message?: string }> {
   await assertAdmin()
   const admin = createAdminClient()
 
-  // 1) Intentar leer
-  const { data: profile, error: readErr } = await admin
+  // 1) Resolver tenant_id desde el profile del usuario.
+  const { data: profile, error: pErr } = await admin
     .from("profiles")
-    .select("public_booking_token")
+    .select("tenant_id")
     .eq("user_id", userId)
     .maybeSingle()
-  if (readErr) {
-    return { ok: false, message: readErr.message }
-  }
-  if (profile?.public_booking_token) {
-    return { ok: true, token: profile.public_booking_token }
+  if (pErr) return { ok: false, message: pErr.message }
+  if (!profile?.tenant_id) {
+    return {
+      ok: false,
+      message:
+        "Este usuario no tiene un tenant asociado. Reasígnale un negocio antes de pedirle un link.",
+    }
   }
 
-  // 2) Si no existe (perfil sin token), generar uno
+  // 2) Leer token del tenant
+  const { data: tenant, error: readErr } = await admin
+    .from("tenants")
+    .select("public_booking_token")
+    .eq("id", profile.tenant_id)
+    .maybeSingle()
+  if (readErr) return { ok: false, message: readErr.message }
+  if (tenant?.public_booking_token) {
+    return { ok: true, token: tenant.public_booking_token }
+  }
+
+  // 3) Si no hay token, generar uno
   const newToken = crypto.randomUUID()
   const { error: updErr } = await admin
-    .from("profiles")
+    .from("tenants")
     .update({ public_booking_token: newToken })
-    .eq("user_id", userId)
-  if (updErr) {
-    return { ok: false, message: updErr.message }
-  }
+    .eq("id", profile.tenant_id)
+  if (updErr) return { ok: false, message: updErr.message }
   return { ok: true, token: newToken }
 }
 
-/** Regenera el token de booking de un usuario (invalida el link anterior). */
+/** Regenera el token de booking del tenant asociado al usuario. */
 export async function regenerateBookingTokenAction(
   userId: string
 ): Promise<{ ok: boolean; token?: string; message?: string }> {
   await assertAdmin()
   const admin = createAdminClient()
+
+  const { data: profile, error: pErr } = await admin
+    .from("profiles")
+    .select("tenant_id")
+    .eq("user_id", userId)
+    .maybeSingle()
+  if (pErr) return { ok: false, message: pErr.message }
+  if (!profile?.tenant_id) {
+    return {
+      ok: false,
+      message: "Este usuario no tiene un tenant asociado.",
+    }
+  }
+
   const newToken = crypto.randomUUID()
   const { error } = await admin
-    .from("profiles")
+    .from("tenants")
     .update({ public_booking_token: newToken })
-    .eq("user_id", userId)
-  if (error) {
-    return { ok: false, message: error.message }
-  }
+    .eq("id", profile.tenant_id)
+  if (error) return { ok: false, message: error.message }
   revalidatePath("/admin/usuarios")
   return { ok: true, token: newToken }
 }
@@ -484,9 +590,9 @@ export async function listTenantsAction(): Promise<AdminTenantSummary[]> {
 
   // Auth metadata de los owners (para email)
   const ownerIds = tList.map((t) => t.owner_id)
-  const { data: usersData } = await admin.auth.admin.listUsers({ perPage: 200 })
+  const allUsers = await listAllAuthUsers(admin)
   const userMap = new Map<string, { email: string | null; lastSignInAt: string | null }>()
-  ;(usersData?.users ?? []).forEach((u) => {
+  allUsers.forEach((u) => {
     if (ownerIds.includes(u.id)) {
       userMap.set(u.id, { email: u.email ?? null, lastSignInAt: u.last_sign_in_at ?? null })
     }

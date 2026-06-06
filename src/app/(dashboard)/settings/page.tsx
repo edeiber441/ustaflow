@@ -1,3 +1,5 @@
+import { headers } from "next/headers"
+
 import { getCurrentUser } from "@/lib/supabase/user"
 import { getSession } from "@/lib/auth/roles"
 import { getCurrentTenant } from "@/lib/auth/membership-server"
@@ -6,6 +8,8 @@ import { ChangePasswordForm } from "@/components/settings/change-password-form"
 import { BookingSettingsForm } from "@/components/settings/booking-settings-form"
 import { BrandingForm } from "@/components/settings/branding-form"
 import { DisplayNameForm } from "@/components/settings/display-name-form"
+import { FactusSettingsForm } from "@/components/settings/factus-settings-form"
+import { MyBookingLinkCard } from "@/components/settings/my-booking-link-card"
 import {
   Card,
   CardContent,
@@ -14,6 +18,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { createClient } from "@/lib/supabase/server"
+import { createAdminClient } from "@/lib/supabase/admin"
 
 export const metadata = {
   title: "Configuración",
@@ -33,15 +38,64 @@ export default async function SettingsPage() {
 
   // Para el greeting del colaborador
   const supabase = await createClient()
-  const { data: myProfile } = await supabase
-    .from("profiles")
-    .select("full_name")
-    .eq("user_id", user?.id ?? "")
-    .maybeSingle()
+  const [myProfileResult, factusStateResult, bookingTokenResult] =
+    await Promise.all([
+      supabase
+        .from("profiles")
+        .select("full_name")
+        .eq("user_id", user?.id ?? "")
+        .maybeSingle(),
+      // Leemos sólo flags, no las credenciales mismas.
+      isOwner && tenant
+        ? supabase
+            .from("tenants")
+            .select(
+              "factus_username, factus_password, factus_client_id, factus_client_secret, factus_numbering_range_id"
+            )
+            .eq("id", tenant.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      // Booking token (el mismo que el action usa, leído server-side para
+      // evitar un roundtrip cliente). Admin client bypasea RLS por si el
+      // profile.tenant_id aún no está sincronizado (post-fix 025).
+      isOwner && tenant
+        ? createAdminClient()
+            .from("tenants")
+            .select("public_booking_token, allow_double_booking")
+            .eq("id", tenant.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+    ])
 
   const myDisplayName =
-    myProfile?.full_name?.trim() ||
+    myProfileResult.data?.full_name?.trim() ||
     (user?.email ? user.email.split("@")[0] : "")
+
+  const factusState = factusStateResult.data as
+    | {
+        factus_username?: string | null
+        factus_password?: string | null
+        factus_client_id?: string | null
+        factus_client_secret?: string | null
+        factus_numbering_range_id?: number | null
+      }
+    | null
+  const hasFactusCreds = Boolean(
+    factusState?.factus_username &&
+      factusState?.factus_password &&
+      factusState?.factus_client_id &&
+      factusState?.factus_client_secret
+  )
+
+  const bookingToken = bookingTokenResult.data?.public_booking_token ?? null
+  const allowDoubleBooking = bookingTokenResult.data?.allow_double_booking ?? false
+
+  // Construye la URL absoluta del booking link usando el host del request.
+  const h = await headers()
+  const host = h.get("x-forwarded-host") ?? h.get("host")
+  const proto = h.get("x-forwarded-proto") ?? "http"
+  const origin = host ? `${proto}://${host}` : ""
+  const bookingUrl = bookingToken ? `${origin}/reservar/${bookingToken}` : ""
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -71,10 +125,28 @@ export default async function SettingsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
-          Si tu cuenta fue creada por un administrador con una contraseña
-          aleatoria, te recomendamos cambiarla ahora.
+          {user?.email ? (
+            <div className="space-y-4">
+              <DisplayNameForm defaultName={myDisplayName} />
+            </div>
+          ) : null}
         </CardContent>
       </Card>
+
+      {user?.email ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Seguridad</CardTitle>
+            <CardDescription>
+              Cambia tu contraseña. Si tu cuenta fue creada con una contraseña
+              aleatoria, te recomendamos cambiarla ahora.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ChangePasswordForm />
+          </CardContent>
+        </Card>
+      ) : null}
 
       {/* Branding — sólo Owner / SuperAdmin */}
       {isOwner ? (
@@ -92,59 +164,56 @@ export default async function SettingsPage() {
               ownerDisplayName={branding.ownerDisplayName}
               brandColor={branding.brandColor}
               logoUrl={branding.logoUrl}
+              ownerDocumentType={branding.ownerDocumentType}
+              ownerDocumentNumber={branding.ownerDocumentNumber}
+              whatsappNumber={branding.whatsappNumber}
             />
           </CardContent>
         </Card>
       ) : null}
 
-      {/* Nombre del colaborador (cualquier rol) */}
-      {!isOwner ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Tu nombre</CardTitle>
-            <CardDescription>
-              Cómo quieres que te salude el panel. El nombre y la apariencia
-              del negocio los configura el dueño.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <DisplayNameForm defaultName={myDisplayName} />
-          </CardContent>
-        </Card>
-      ) : null}
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Cambiar contraseña</CardTitle>
-          <CardDescription>
-            Ingresa tu contraseña actual y la nueva contraseña (mínimo 8
-            caracteres).
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ChangePasswordForm />
-        </CardContent>
-      </Card>
-
+      {/* Reservas — sólo Owner / SuperAdmin */}
       {canManageBooking ? (
         <Card>
           <CardHeader>
             <CardTitle>Reservas</CardTitle>
             <CardDescription>
-              Define cómo se gestionan los conflictos de horario en tu
-              agenda.
+              Comparte tu link público con tus clientes para que agenden citas
+              sin necesidad de crear cuenta.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <MyBookingLinkCard
+              initialToken={bookingToken}
+              initialUrl={bookingUrl}
+            />
+            <div className="border-t border-border pt-6">
+              <BookingSettingsForm
+                allowDoubleBooking={allowDoubleBooking}
+              />
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {/* Facturación Electrónica DIAN — sólo Owner / SuperAdmin */}
+      {isOwner ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Facturación Electrónica (Factus)</CardTitle>
+            <CardDescription>
+              Conecta tu cuenta de Factus (proveedor tecnológico) para emitir
+              facturas electrónicas válidas ante la DIAN. Factus usa OAuth2, así
+              que renovaremos el token automáticamente en cada emisión. Las
+              credenciales se guardan cifradas y solo las puede ver el
+              propietario del negocio.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {tenant ? (
-              <BookingSettingsForm
-                allowDoubleBooking={tenant.allow_double_booking}
-              />
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                No se pudo cargar la configuración del negocio.
-              </p>
-            )}
+            <FactusSettingsForm
+              hasSavedCreds={hasFactusCreds}
+              numberingRangeId={factusState?.factus_numbering_range_id ?? null}
+            />
           </CardContent>
         </Card>
       ) : null}

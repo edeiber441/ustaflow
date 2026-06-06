@@ -229,6 +229,13 @@ export async function deleteCitaAction(id: string): Promise<ActionResult> {
     .eq("tenant_id", tenantId)
 
   if (error) {
+    if (error.code === "23503") {
+      return {
+        ok: false,
+        message:
+          "No se puede eliminar la cita porque está referenciada en otro registro.",
+      }
+    }
     return { ok: false, message: error.message }
   }
 

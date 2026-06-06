@@ -8,6 +8,7 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { PhoneInput } from "@/components/ui/phone-input"
 import {
   Dialog,
   DialogContent,
@@ -125,7 +126,7 @@ export function WorkerFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
             {isEdit ? "Editar colaborador" : "Nuevo colaborador"}
@@ -168,7 +169,7 @@ export function WorkerFormDialog({
                 control={form.control}
                 name="email"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="min-w-0">
                     <FormLabel>Email</FormLabel>
                     <FormControl>
                       <Input
@@ -189,16 +190,14 @@ export function WorkerFormDialog({
                 control={form.control}
                 name="telefono"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="min-w-0">
                     <FormLabel>Teléfono</FormLabel>
                     <FormControl>
-                      <Input
-                        type="tel"
-                        placeholder="+00 000 000 000"
+                      <PhoneInput
                         autoComplete="off"
                         disabled={isPending}
-                        {...field}
                         value={field.value ?? ""}
+                        onChange={field.onChange}
                       />
                     </FormControl>
                     <FormMessage />
