@@ -336,6 +336,64 @@ export async function bulkRestoreClientesAction(
   }
 }
 
+/**
+ * Borra DEFINITIVAMENTE múltiples clientes archivados. SOLO Owner/SuperAdmin.
+ *
+ * Política: solo se borran filas con `deleted_at IS NOT NULL` (el filtro
+ * `.not("deleted_at", "is", null)` actúa como guard de seguridad para
+ * ignorar ids que correspondan a clientes activos). Límite defensivo
+ * de 200 ids por llamada.
+ *
+ * Consecuencias: igual que `permanentlyDeleteClienteAction` — la fila
+ * desaparece, las FK `ON DELETE SET NULL` nulifican referencias en
+ * `facturas.cliente_id` y `citas.cliente_id`, el `cliente_nombre`
+ * denormalizado se preserva.
+ */
+export async function bulkPermanentlyDeleteClientesAction(
+  ids: string[]
+): Promise<ActionResult> {
+  await requireOwner()
+  const session = await requirePermission("clientes")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
+
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return { ok: false, message: "No se enviaron clientes a borrar." }
+  }
+  if (ids.length > 200) {
+    return { ok: false, message: "Máximo 200 clientes a la vez." }
+  }
+  const uniqueIds = Array.from(new Set(ids))
+  if (uniqueIds.length === 0) {
+    return { ok: false, message: "No se enviaron clientes a borrar." }
+  }
+
+  const supabase = await createClient()
+  const { error, count } = await supabase
+    .from("clientes")
+    .delete({ count: "exact" })
+    .eq("tenant_id", tenantId)
+    .not("deleted_at", "is", null) // guard: solo archivados
+    .in("id", uniqueIds)
+
+  if (error) {
+    console.error("[bulkPermanentlyDeleteClientesAction]:", error)
+    return { ok: false, message: error.message }
+  }
+
+  revalidatePath("/clients")
+  revalidatePath("/invoices")
+  revalidatePath("/calendar")
+  return {
+    ok: true,
+    message:
+      count && count > 0
+        ? `${count} cliente(s) eliminado(s) definitivamente.`
+        : "No se eliminó ningún cliente (no estaban archivados o ya no existen).",
+    count: count ?? 0,
+  }
+}
+
 /** Conteos de uso del cliente (facturas + citas) para el dialog de archivado. */
 export async function getClientUsageAction(
   id: string

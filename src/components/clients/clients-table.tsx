@@ -13,6 +13,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Trash2,
   Users,
   X,
 } from "lucide-react"
@@ -35,6 +36,7 @@ import {
   ArchiveClientButton,
   DeleteClientButton,
 } from "@/components/clients/delete-client-button"
+import { BulkDeleteClientsDialog } from "@/components/clients/bulk-delete-clients-dialog"
 import {
   bulkArchiveClientesAction,
   bulkRestoreClientesAction,
@@ -93,6 +95,7 @@ export function ClientsTable({
   const [editing, setEditing] = useState<Cliente | undefined>(undefined)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
 
   // Ciudades distintas presentes en los datos. Solo aparecen las que
   // existen — evitamos listas de valores "vacíos".
@@ -164,6 +167,17 @@ export function ClientsTable({
     }
     return n
   }, [selected, initialClientes])
+
+  // Clientes archivados seleccionados (objetos completos, no sólo ids).
+  // Se pre-filtra acá para que el dialog reciba solo borrables; el server
+  // igual re-valida con `.not("deleted_at", "is", null)`.
+  const selectedArchivedClients = useMemo(
+    () =>
+      initialClientes.filter(
+        (c) => c.deleted_at !== null && selected.has(c.id),
+      ),
+    [initialClientes, selected],
+  )
 
   const handleExport = () => {
     if (initialClientes.length === 0) {
@@ -559,19 +573,34 @@ export function ClientsTable({
                 Archivar {selected.size}
               </Button>
             ) : (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => runBulk("restore", Array.from(selected))}
-                disabled={bulkBusy}
-              >
-                {bulkBusy ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <ArchiveRestore className="h-4 w-4" />
-                )}
-                Restaurar {selected.size}
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => runBulk("restore", Array.from(selected))}
+                  disabled={bulkBusy}
+                >
+                  {bulkBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ArchiveRestore className="h-4 w-4" />
+                  )}
+                  Restaurar {selected.size}
+                </Button>
+                {canDelete ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => setBulkDeleteOpen(true)}
+                    disabled={bulkBusy || selectedArchivedCount === 0}
+                    title="Borrar definitivamente los archivados seleccionados"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Borrar {selectedArchivedCount}
+                  </Button>
+                ) : null}
+              </>
             )}
           </div>
         </div>
@@ -582,6 +611,16 @@ export function ClientsTable({
         open={dialogOpen}
         onOpenChange={handleDialogOpenChange}
         cliente={editing}
+      />
+
+      <BulkDeleteClientsDialog
+        open={bulkDeleteOpen}
+        onOpenChange={setBulkDeleteOpen}
+        clients={selectedArchivedClients}
+        onDeleted={() => {
+          clearSelection()
+          router.refresh()
+        }}
       />
     </div>
   )
