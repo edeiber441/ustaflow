@@ -432,12 +432,106 @@ export async function deleteClientUserAction(
     }
   }
 
+  // Limpieza manual ANTES de `auth.admin.deleteUser`.
+  //
+  // El deleteUser dispara una cascada enorme: tenants → clientes/citas/
+  // finanzas/facturas/factura_lineas/notificaciones, además de profiles
+  // y auth.identities. En la práctica Supabase Auth aborta con
+  // "Database error deleting user" si la cascada es muy grande, si
+  // quedan storage objects del usuario (logos en `branding/`, imágenes
+  // en `productos/`) o si un trigger de la cascada se queja.
+  //
+  // Hacemos la limpieza de forma explícita para que el `deleteUser`
+  // final sea solo un borrado de la fila de `auth.users` sin cascadas
+  // pesadas detrás.
+  await cleanupUserOwnedData(admin, userId)
+
   const { error } = await admin.auth.admin.deleteUser(userId)
   if (error) {
+    console.error("[deleteClientUserAction] deleteUser failed:", error)
     return { ok: false, message: error.message }
   }
   revalidatePath("/admin/usuarios")
   return { ok: true, message: "Usuario eliminado." }
+}
+
+/**
+ * Limpia explícitamente los datos del usuario antes de `deleteUser`.
+ * Ejecutado con el service_role (bypasea RLS).
+ *
+ * Pasos (orden importa: hijos antes que padres):
+ *   1. Storage objects del tenant: `branding/tenants/<id>/...` y
+ *      `productos/tenants/<id>/...`. Sin esta limpieza, los objetos
+ *      quedan huérfanos y pueden bloquear el deleteUser en versiones
+ *      nuevas de Supabase.
+ *   2. Tenant (cascada a clientes, citas, finanzas, facturas,
+ *      factura_lineas, servicios, productos, trabajadores,
+ *      notificaciones, etc.).
+ *   3. Profile (defensivo: el tenant delete ya cascada profiles por
+ *      tenant_id, pero algunos profiles pueden no tener tenant).
+ */
+async function cleanupUserOwnedData(
+  admin: ReturnType<typeof createAdminClient>,
+  userId: string
+): Promise<void> {
+  // Resolver tenant_id desde el profile.
+  const { data: profile } = await admin
+    .from("profiles")
+    .select("tenant_id")
+    .eq("user_id", userId)
+    .maybeSingle()
+  const tenantId = profile?.tenant_id as string | null | undefined
+
+  // 1) Storage: borrar objetos del tenant si existe.
+  if (tenantId) {
+    const prefix = `tenants/${tenantId}/`
+    for (const bucket of ["branding", "productos"] as const) {
+      try {
+        const { data: objects } = await admin.storage
+          .from(bucket)
+          .list(prefix, { limit: 1000 })
+        if (objects && objects.length > 0) {
+          const paths = objects
+            .map((o) => `${prefix}${o.name}`)
+            .filter(Boolean)
+          if (paths.length > 0) {
+            const { error: rmErr } = await admin.storage
+              .from(bucket)
+              .remove(paths)
+            if (rmErr) {
+              console.warn(
+                `[deleteClientUserAction] storage ${bucket} remove:`,
+                rmErr.message,
+              )
+            }
+          }
+        }
+      } catch (e) {
+        // List puede fallar si el bucket no existe; lo ignoramos.
+        console.warn(
+          `[deleteClientUserAction] storage ${bucket} list:`,
+          e instanceof Error ? e.message : e,
+        )
+      }
+    }
+
+    // 2) Tenant delete (cascada masiva a todo lo del tenant).
+    const { error: tenantErr } = await admin
+      .from("tenants")
+      .delete()
+      .eq("id", tenantId)
+    if (tenantErr) {
+      console.error(
+        "[deleteClientUserAction] tenant delete failed:",
+        tenantErr,
+      )
+      // Seguimos: el deleteUser puede todavía funcionar si la cascada
+      // nativa de auth.users barre lo que quede.
+    }
+  }
+
+  // 3) Profile delete (defensivo, por si quedó algo sin tenant).
+  await admin.from("profiles").delete().eq("user_id", userId)
 }
 
 /**
