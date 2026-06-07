@@ -1,12 +1,11 @@
 "use client"
 
-import { useCallback, useMemo, useState, useTransition } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import {
   addDays,
   endOfMonth,
   endOfWeek,
-  parseISO,
   startOfDay,
   startOfMonth,
   startOfWeek,
@@ -41,7 +40,6 @@ interface CalendarViewProps {
   initialClientes: { id: string; nombre: string }[]
   initialServicios: Servicio[]
   initialTrabajadores: Trabajador[]
-  initialWeekStartISO: string
   /** Token del tenant para el link público de reservas. */
   bookingToken: string | null
   /** URL absoluta del link público, ya armada con el host del request. */
@@ -74,14 +72,18 @@ export function CalendarView({
   initialClientes,
   initialServicios,
   initialTrabajadores,
-  initialWeekStartISO,
   bookingToken,
   bookingUrl,
 }: CalendarViewProps) {
   const router = useRouter()
   const [viewMode, setViewMode] = useState<CalendarViewMode>("week")
+  // El SSR manda initialWeekStartISO en UTC (Vercel), pero el navegador
+  // está en hora local. Si parseamos ese ISO en local, el "lunes 00:00 UTC"
+  // cae en "domingo 19:00 local" → la semana se desfasa y la cita no
+  // aparece en la columna correcta. Por eso recalculamos en local TZ y
+  // re‑fetchemos en mount (ver useEffect abajo).
   const [weekStart, setWeekStart] = useState<Date>(() =>
-    parseISO(initialWeekStartISO),
+    startOfWeek(new Date(), { weekStartsOn: 1 }),
   )
   const [monthAnchor, setMonthAnchor] = useState<Date>(() => startOfMonth(new Date()))
   const [selectedDay, setSelectedDay] = useState<Date>(() => new Date())
@@ -97,8 +99,16 @@ export function CalendarView({
   const [prefill, setPrefill] = useState<{ date?: Date; hour?: number }>({})
   const [, startTransition] = useTransition()
 
+  const fetchIdRef = useRef(0)
+
   const refresh = useCallback(
     async (from: Date, to: Date) => {
+      // Marca de "último fetch". Si el usuario cambia de vista (mes, agenda)
+      // o navega de semana antes de que este fetch termine, el setState
+      // queda anulado y no pisa los datos más recientes. Sin esto, el
+      // `useEffect` de mount puede ganarle al fetch del agenda y hacer
+      // parpadear la cita (aparece → desaparece → aparece).
+      const fetchId = ++fetchIdRef.current
       const fromISO = from.toISOString()
       const toISO = to.toISOString()
       const [nextCitas, nextClientes, nextServicios, nextTrabajadores] =
@@ -108,6 +118,7 @@ export function CalendarView({
           listServiciosForSelectAction(),
           listTrabajadoresFullAction(),
         ])
+      if (fetchId !== fetchIdRef.current) return
       setCitas(nextCitas)
       setClientes(nextClientes)
       setServicios(nextServicios)
@@ -115,6 +126,18 @@ export function CalendarView({
     },
     [],
   )
+
+  // Reemplaza los datos del SSR (rango en UTC) con un fetch en hora local
+  // apenas monta el componente. Sin esto, citas que caen en la semana local
+  // del usuario pero fuera de la semana UTC del servidor quedan invisibles
+  // en la vista "semana" hasta que el usuario navegue.
+  // `refresh` es async, así que los setState internos no son síncronos al
+  // effect — es el patrón estándar de data‑fetching on mount.
+  useEffect(() => {
+    const range = weekRange(weekStart)
+    void refresh(range.from, range.to)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const navigateAndRefresh = useCallback(
     (newView: CalendarViewMode, anchor: Date) => {

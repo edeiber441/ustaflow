@@ -14,6 +14,7 @@ import {
   LOGO_ALLOWED_TYPES,
   LOGO_MAX_BYTES,
 } from "@/lib/validators/settings"
+import { catalogSettingsSchema } from "@/lib/validators/product-image"
 import { factusErrorMessage, isFactusConfigured } from "@/lib/factus/client"
 import type { Tenant } from "@/types/database"
 
@@ -597,5 +598,44 @@ export async function testFactusConnectionAction(): Promise<SettingsActionResult
     }
   } catch (err) {
     return { ok: false, message: factusErrorMessage(err) }
+  }
+}
+
+/**
+ * Alterna `tenants.catalogo_publico` (migración 028). Sólo el Owner
+ * del tenant puede modificarlo. Devuelve el estado final (true/false)
+ * para que la UI pueda reflejarlo sin re-fetch.
+ */
+export async function updateCatalogPublicoAction(
+  formData: FormData,
+): Promise<SettingsActionResult & { catalogo_publico?: boolean }> {
+  await requireOwner()
+  const tenantId = await getCurrentTenantId()
+  if (!tenantId) {
+    return { ok: false, message: "No se pudo determinar el tenant." }
+  }
+  const parsed = catalogSettingsSchema.safeParse({
+    catalogo_publico: formData.get("catalogo_publico"),
+  })
+  if (!parsed.success) {
+    return { ok: false, fieldErrors: fieldErrorsFromZod(parsed.error) }
+  }
+  const next = parsed.data.catalogo_publico === "true"
+  const supabase = await createClient()
+  const { error } = await supabase
+    .from("tenants")
+    .update({ catalogo_publico: next })
+    .eq("id", tenantId)
+  if (error) {
+    console.error("updateCatalogPublicoAction", error)
+    return { ok: false, message: error.message }
+  }
+  revalidatePath("/settings")
+  return {
+    ok: true,
+    message: next
+      ? "Catálogo público activado."
+      : "Catálogo público desactivado.",
+    catalogo_publico: next,
   }
 }

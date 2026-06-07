@@ -47,6 +47,7 @@ interface MobileSidebarProps {
   items: MobileNavItem[]
   open: boolean
   onOpenChange: (open: boolean) => void
+  brandStyle: React.CSSProperties
 }
 
 function isActive(currentPath: string, href: string): boolean {
@@ -54,7 +55,7 @@ function isActive(currentPath: string, href: string): boolean {
   return currentPath === href || currentPath.startsWith(`${href}/`)
 }
 
-export function MobileSidebar({ items, open, onOpenChange }: MobileSidebarProps) {
+export function MobileSidebar({ items, open, onOpenChange, brandStyle }: MobileSidebarProps) {
   const pathname = usePathname()
 
   // Cierra automáticamente al cambiar de ruta
@@ -67,6 +68,7 @@ export function MobileSidebar({ items, open, onOpenChange }: MobileSidebarProps)
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton
+        style={brandStyle}
         className="inset-y-0 left-0 right-auto w-[88vw] max-w-sm translate-x-0 translate-y-0 rounded-none rounded-r-lg p-0 sm:max-w-sm data-[state=open]:slide-in-from-left data-[state=closed]:slide-out-to-left"
       >
         <div className="flex h-full flex-col">

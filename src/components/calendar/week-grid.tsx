@@ -27,9 +27,9 @@ interface WeekGridProps {
   onCitaClick: (cita: Cita) => void
 }
 
-const HOUR_HEIGHT_DEFAULT = 64
-const START_HOUR_DEFAULT = 8
-const END_HOUR_DEFAULT = 20
+const HOUR_HEIGHT_DEFAULT = 40
+const START_HOUR_DEFAULT = 0
+const END_HOUR_DEFAULT = 24
 
 function getTimeParts(iso: string): { hour: number; minute: number } {
   const d = new Date(iso)
@@ -194,22 +194,28 @@ export function WeekGrid({
                     const startMin = minutesSinceMidnight(c.fecha_hora_inicio)
                     const endMin = minutesSinceMidnight(c.fecha_hora_fin)
                     const top = ((startMin - startHour * 60) / 60) * hourHeight
-                    // Si termina antes del inicio del grid o empieza después del fin
+                    const bottom = ((endMin - startHour * 60) / 60) * hourHeight
+                    // Si está completamente fuera del grid visible, no la
+                    // pintamos — el padre (CalendarView) se encarga de
+                    // re‑fetchear el rango correcto. Pero si cae parcialmente
+                    // fuera (p. ej. 7:00 con grid 8–20), la recortamos al
+                    // borde con un indicador de "continúa".
                     if (endMin <= startHour * 60 || startMin >= endHour * 60) {
                       return null
                     }
-                    // Clip si está parcialmente fuera del grid
                     const clippedTop = Math.max(0, top)
-                    const clippedHeight =
-                      (Math.min(endMin, endHour * 60) - Math.max(startMin, startHour * 60)) /
-                      60 *
-                      hourHeight
+                    const clippedBottom = Math.min(totalHours * hourHeight, bottom)
+                    const clippedHeight = Math.max(28, clippedBottom - clippedTop)
+                    const continuesAbove = startMin < startHour * 60
+                    const continuesBelow = endMin > endHour * 60
                     return (
                       <AppointmentBlock
                         key={c.id}
                         cita={c}
                         top={clippedTop}
-                        height={Math.max(28, clippedHeight)}
+                        height={clippedHeight}
+                        continuesAbove={continuesAbove}
+                        continuesBelow={continuesBelow}
                         clienteNombre={resolveClienteNombre?.(c.cliente_id)}
                         trabajadorNombre={
                           c.trabajador_id

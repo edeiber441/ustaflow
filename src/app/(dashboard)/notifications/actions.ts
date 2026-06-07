@@ -65,14 +65,20 @@ export async function listNotificationsAction(params?: {
 
 /**
  * Marca una notificación como leída. Idempotente (re-marcar no falla).
+ *
+ * Usa `createAdminClient` porque la RLS de `notificaciones` (migración 024)
+ * es SELECT-only — el usuario puede LEER sus notificaciones pero no
+ * hacer UPDATE/INSERT desde el cliente. El filtro `tenant_id` se mantiene
+ * como defense-in-depth para que un user_id manipulado no pueda tocar
+ * notificaciones de otro tenant.
  */
 export async function markNotificationReadAction(
   id: string,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const tenantId = await getCurrentTenantId()
   if (!tenantId) return { ok: false, message: "No hay tenant activo." }
-  const supabase = await createClient()
-  const { error } = await supabase
+  const admin = createAdminClient()
+  const { error } = await admin
     .from("notificaciones")
     .update({ read_at: new Date().toISOString() })
     .eq("id", id)
@@ -84,14 +90,15 @@ export async function markNotificationReadAction(
 
 /**
  * Marca todas las notificaciones del tenant como leídas.
+ * Mismo motivo que `markNotificationReadAction`: RLS es SELECT-only.
  */
 export async function markAllNotificationsReadAction(): Promise<
   { ok: true; updated: number } | { ok: false; message: string }
 > {
   const tenantId = await getCurrentTenantId()
   if (!tenantId) return { ok: false, message: "No hay tenant activo." }
-  const supabase = await createClient()
-  const { data, error } = await supabase
+  const admin = createAdminClient()
+  const { data, error } = await admin
     .from("notificaciones")
     .update({ read_at: new Date().toISOString() })
     .eq("tenant_id", tenantId)

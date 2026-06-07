@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { Package, Pencil, Plus, Search } from "lucide-react"
+import { ExternalLink, Package, Pencil, Plus, Search } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -31,6 +31,9 @@ import type { ProductoConCategoria } from "@/app/(dashboard)/inventory/actions"
 interface ProductsTableProps {
   initialProductos: ProductoConCategoria[]
   initialCategorias: InventarioCategoria[]
+  /** URL absoluta del catálogo público del tenant (calculada en server
+   *  component con `headers()`). Vacío = tenant no tiene URL pública. */
+  catalogoUrl?: string
 }
 
 const ALL_CATS = "__all__"
@@ -39,6 +42,7 @@ const NO_CAT = "__none__"
 export function ProductsTable({
   initialProductos,
   initialCategorias,
+  catalogoUrl,
 }: ProductsTableProps) {
   const [query, setQuery] = useState("")
   const [categoryFilter, setCategoryFilter] = useState<string>(ALL_CATS)
@@ -105,6 +109,23 @@ export function ProductsTable({
               ))}
             </SelectContent>
           </Select>
+          {catalogoUrl ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xl"
+              asChild
+            >
+              <a
+                href={catalogoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink className="h-4 w-4" />
+                Ver catálogo
+              </a>
+            </Button>
+          ) : null}
           <Button type="button" size="xl" onClick={openCreate}>
             <Plus className="h-4 w-4" />
             Nuevo producto
@@ -116,6 +137,7 @@ export function ProductsTable({
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-14" />
               <TableHead>Nombre</TableHead>
               <TableHead className="hidden md:table-cell">SKU</TableHead>
               <TableHead className="hidden sm:table-cell">Precio</TableHead>
@@ -127,7 +149,7 @@ export function ProductsTable({
           </TableHeader>
           <TableBody>
             {filtered.length === 0 ? (
-              <TableEmpty colSpan={7}>
+              <TableEmpty colSpan={8}>
                 <div className="flex flex-col items-center gap-2 py-6 text-center">
                   <Package className="h-8 w-8 text-muted-foreground/60" />
                   <p className="text-sm font-medium text-foreground">
@@ -159,6 +181,20 @@ export function ProductsTable({
                 const stockLow = stockNum <= 5
                 return (
                   <TableRow key={p.id}>
+                    <TableCell className="p-2">
+                      <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-md border border-border bg-surface-container-low">
+                        {p.imagen_url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={p.imagen_url}
+                            alt=""
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <Package className="h-4 w-4 text-muted-foreground" />
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell className="font-medium text-foreground">
                       {p.nombre}
                     </TableCell>

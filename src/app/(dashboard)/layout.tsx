@@ -31,11 +31,10 @@ export default async function DashboardLayout({
   const readOnly = !membership.active
 
   return (
-    <MobileNavProvider items={navItems}>
+    <MobileNavProvider items={navItems} brandStyle={brandStyle}>
       <div
         className="flex min-h-screen bg-muted/30"
         style={brandStyle}
-        data-brand="applied"
       >
         <Sidebar />
         <div className="flex flex-1 flex-col">

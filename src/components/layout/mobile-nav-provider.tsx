@@ -21,6 +21,7 @@ export function useMobileNav(): MobileNavContextValue {
 
 interface MobileNavProviderProps {
   items: MobileNavItem[]
+  brandStyle: React.CSSProperties
   children: ReactNode
 }
 
@@ -31,13 +32,16 @@ interface MobileNavProviderProps {
  *
  * Se usa desde el layout del dashboard, donde el trigger va en el header
  * y el drawer en el <body> (portal de Radix).
+ *
+ * FIX: el `brandStyle` se reinyecta en el root del `DialogContent` porque
+ * el portal escapa del <div> del layout y pierde las CSS vars `--brand-*`.
  */
-export function MobileNavProvider({ items, children }: MobileNavProviderProps) {
+export function MobileNavProvider({ items, brandStyle, children }: MobileNavProviderProps) {
   const [open, setOpen] = useState(false)
   return (
     <MobileNavContext.Provider value={{ open, setOpen }}>
       {children}
-      <MobileSidebar items={items} open={open} onOpenChange={setOpen} />
+      <MobileSidebar items={items} open={open} onOpenChange={setOpen} brandStyle={brandStyle} />
     </MobileNavContext.Provider>
   )
 }

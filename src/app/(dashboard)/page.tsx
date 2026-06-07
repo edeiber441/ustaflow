@@ -101,7 +101,6 @@ const LOW_STOCK_THRESHOLD = 5
 export default async function DashboardHomePage() {
   const session = await getSession()
   const name = await getGreetingName()
-  const greeting = `${getGreeting()}${name ? `, ${name}` : ""}`
 
   const tenantId = session?.tenantId ?? null
   const isSuper = session?.isSuperAdmin === true
@@ -190,7 +189,13 @@ export default async function DashboardHomePage() {
     <div className="space-y-12">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="font-display-lg text-display-lg text-foreground tracking-tight">
-          {greeting}
+          {getGreeting()}
+          {name ? (
+            <>
+              {", "}
+              <span className="text-brand-primary">{name}</span>
+            </>
+          ) : null}
         </h1>
         <Button asChild variant="outline" size="xl">
           <a href="/api/export/all" download>
@@ -257,9 +262,9 @@ export default async function DashboardHomePage() {
               <Link
                 key={module.href}
                 href={module.href}
-                className="group flex items-start gap-4 rounded-lg border border-border bg-card p-6 transition-colors hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="group flex items-start gap-4 rounded-lg border border-border bg-card p-6 transition-colors hover:border-brand-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
               >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-surface-container-low text-foreground">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-brand-primary-container text-brand-on-primary-container">
                   <Icon className="h-5 w-5" />
                 </div>
                 <div className="flex-1 space-y-1">
@@ -268,7 +273,7 @@ export default async function DashboardHomePage() {
                     {module.description}
                   </p>
                 </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground transition-colors group-hover:text-foreground" />
+                <ArrowRight className="h-4 w-4 text-muted-foreground transition-colors group-hover:text-brand-primary" />
               </Link>
             )
           })}
@@ -292,8 +297,12 @@ function StatCard({ label, value, sub, href, visible, highlight }: StatCardProps
   return (
     <Link
       href={href}
-      className="group flex flex-col gap-2 rounded-lg border border-border bg-card p-6 transition-colors hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="group relative flex flex-col gap-2 overflow-hidden rounded-lg border border-border bg-card p-6 transition-colors hover:border-brand-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
     >
+      <span
+        aria-hidden
+        className="absolute inset-x-0 top-0 h-1 bg-brand-primary opacity-60 transition-opacity group-hover:opacity-100"
+      />
       <p className="text-label-sm uppercase tracking-widest text-muted-foreground font-label-sm">
         {label}
       </p>

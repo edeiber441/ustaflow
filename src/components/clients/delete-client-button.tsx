@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState, useTransition } from "react"
-import { Archive, ArchiveRestore, Loader2 } from "lucide-react"
+import { Archive, ArchiveRestore, Loader2, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -17,6 +17,7 @@ import {
 import {
   archiveClienteAction,
   getClientUsageAction,
+  permanentlyDeleteClienteAction,
   restoreClienteAction,
   type ActionResult,
 } from "@/app/(dashboard)/clients/actions"
@@ -198,9 +199,111 @@ export function ArchiveClientButton({
   )
 }
 
+// ============================================================================
+// Hard delete (borrar definitivamente) — solo owner, solo archivados
+// ============================================================================
+
+interface DeleteClientButtonProps {
+  id: string
+  nombre: string
+}
+
 /**
- * Compat: nombre legacy. La UI nueva usa `ArchiveClientButton`.
- * Mantener exportado para que cualquier import existente siga funcionando
- * durante la migración.
+ * Botón de borrado DEFINITIVO de un cliente archivado.
+ *
+ * Solo se debe renderizar cuando:
+ *   1. El cliente está archivado (`deleted_at !== null`).
+ *   2. El usuario actual es Owner/SuperAdmin (gate de UI).
+ *
+ * El gate de server (`requireOwner` en la action) es la fuente de verdad;
+ * el gate de UI solo evita mostrar un botón inútil.
+ *
+ * Consecuencias (mostradas en el dialog antes de confirmar):
+ *   - La fila del cliente desaparece para siempre.
+ *   - Las facturas y citas asociadas NO se borran; solo pierden el
+ *     vínculo FK (pasa a NULL). El nombre sigue visible porque está
+ *     denormalizado en `facturas.cliente_nombre`.
  */
-export const DeleteClientButton = ArchiveClientButton
+export function DeleteClientButton({ id, nombre }: DeleteClientButtonProps) {
+  const [open, setOpen] = useState(false)
+  const [isPending, startTransition] = useTransition()
+
+  const handleOpenChange = (next: boolean) => {
+    if (!isPending) setOpen(next)
+  }
+
+  const handleDelete = () => {
+    startTransition(async () => {
+      const result: ActionResult = await permanentlyDeleteClienteAction(id)
+      if (result.ok) {
+        toast.success(result.message || "Cliente eliminado")
+        setOpen(false)
+      } else {
+        toast.error(result.message || "Error al eliminar")
+      }
+    })
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-muted-foreground hover:text-destructive"
+          aria-label={`Borrar definitivamente a ${nombre}`}
+          title="Borrar definitivamente"
+        >
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>¿Borrar definitivamente?</DialogTitle>
+          <DialogDescription>
+            Vas a eliminar a <strong>{nombre}</strong> de forma permanente.
+            Esta acción <strong>no se puede deshacer</strong>.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+          <p>
+            Las facturas y citas asociadas <strong>no se eliminan</strong>:
+            conservan el nombre del cliente (guardado al momento de crearlas),
+            solo pierden el vínculo. Para volver a vincularlas, crea un nuevo
+            cliente con el mismo nombre y reasígnalas manualmente.
+          </p>
+        </div>
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => handleOpenChange(false)}
+            disabled={isPending}
+          >
+            Cancelar
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={handleDelete}
+            disabled={isPending}
+          >
+            {isPending ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Eliminando…
+              </>
+            ) : (
+              <>
+                <Trash2 className="mr-2 h-4 w-4" />
+                Sí, borrar definitivamente
+              </>
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

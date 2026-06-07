@@ -41,10 +41,18 @@ function overlapErrorMessage(error: { code?: string; message?: string }): string
   return null
 }
 
-/** Combina fecha (YYYY-MM-DD) + hora (HH:MM) en un ISO string con la zona local del servidor. */
-function combineToISO(date: string, time: string): string {
-  // Construimos como si fuera local y dejamos que la BD (timestamptz) lo guarde en UTC
-  return new Date(`${date}T${time}:00`).toISOString()
+/** Combina fecha (YYYY-MM-DD) + hora (HH:MM) en un Date, interpretando la
+ *  hora en la zona del cliente (vía `tzOffsetMinutes` en el form, convención
+ *  ISO: negativo al OESTE de UTC, p.ej. -300 para Colombia). Si el form no
+ *  lo manda, cae a UTC (server en Vercel) — comportamiento legacy. */
+function combineToDate(date: string, time: string, fd: FormData): Date {
+  const raw = fd.get("tzOffsetMinutes")
+  const total = raw == null ? 0 : Number(raw)
+  const sign = total >= 0 ? "+" : "-"
+  const abs = Math.abs(total)
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0")
+  const mm = String(abs % 60).padStart(2, "0")
+  return new Date(`${date}T${time}:00${sign}${hh}:${mm}`)
 }
 
 /** Trae las citas cuyo inicio esté dentro del rango [fromISO, toISO). */
@@ -155,8 +163,8 @@ export async function createCitaAction(
     cliente_id: data.clienteId,
     trabajador_id: data.trabajadorId,
     servicio_id: data.servicioId,
-    fecha_hora_inicio: combineToISO(data.fecha, data.horaInicio),
-    fecha_hora_fin: combineToISO(data.fecha, data.horaFin),
+    fecha_hora_inicio: combineToDate(data.fecha, data.horaInicio, formData).toISOString(),
+    fecha_hora_fin: combineToDate(data.fecha, data.horaFin, formData).toISOString(),
     estado: data.estado,
     titulo: data.titulo,
     notas: data.notas,
@@ -195,8 +203,8 @@ export async function updateCitaAction(
       cliente_id: data.clienteId,
       trabajador_id: data.trabajadorId,
       servicio_id: data.servicioId,
-      fecha_hora_inicio: combineToISO(data.fecha, data.horaInicio),
-      fecha_hora_fin: combineToISO(data.fecha, data.horaFin),
+      fecha_hora_inicio: combineToDate(data.fecha, data.horaInicio, formData).toISOString(),
+      fecha_hora_fin: combineToDate(data.fecha, data.horaFin, formData).toISOString(),
       estado: data.estado,
       titulo: data.titulo,
       notas: data.notas,

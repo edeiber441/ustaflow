@@ -181,3 +181,72 @@ export function formatClientToOwnerMessage(
 
   return lines.join("\n")
 }
+
+/* ------------------------------------------------------------------ */
+/* Mensaje cliente → owner (flow "pedido desde catálogo público")      */
+/* ------------------------------------------------------------------ */
+
+export interface CatalogOrderItem {
+  nombre: string
+  cantidad: number
+  precioUnitarioTexto: string
+  subtotalTexto: string
+}
+
+export interface CatalogOrderMessageInput {
+  clienteNombre: string
+  clienteTelefono: string
+  clienteDireccion: string | null
+  notas: string | null
+  /** Nombre del negocio (e.g. "Peluquería Mateo"). */
+  businessName: string | null
+  items: CatalogOrderItem[]
+  totalTexto: string
+}
+
+/**
+ * Formatea un mensaje de WhatsApp en español para que el CLIENTE lo
+ * mande al Owner desde el catálogo público (`/catalogo/{tenantId}`).
+ *
+ * Por qué NO se envía automáticamente:
+ *   - El Owner decide si el número de WhatsApp es correcto y si el
+ *     cliente escribió bien su teléfono/dirección.
+ *   - WhatsApp Business API requiere opt-in explícito del cliente.
+ *   - Es un canal comercial, no transaccional: queremos que el cliente
+ *     clickeé "Enviar" con intención.
+ *
+ * Mismas reglas de compatibilidad que el resto de mensajes del módulo:
+ * solo emojis de un solo codepoint (sin ZWJ, sin variation selectors).
+ */
+export function formatCatalogOrderMessage(
+  input: CatalogOrderMessageInput,
+): string {
+  const biz = input.businessName ?? "tu negocio"
+  const lines: string[] = [
+    `¡Hola! Quiero hacer un pedido en ${biz}.`,
+    "",
+    `👤 Mi nombre: ${input.clienteNombre}`,
+    `📞 Mi teléfono: ${input.clienteTelefono}`,
+  ]
+  if (input.clienteDireccion?.trim()) {
+    lines.push(`📍 Dirección: ${input.clienteDireccion.trim()}`)
+  }
+  lines.push("")
+  lines.push("🛒 Pedido:")
+  for (const item of input.items) {
+    const cant = Number.isFinite(item.cantidad) ? item.cantidad : 0
+    lines.push(
+      `• ${item.nombre} x${cant} — ${item.subtotalTexto} (${item.precioUnitarioTexto} c/u)`,
+    )
+  }
+  lines.push("")
+  lines.push(`💰 Total: ${input.totalTexto}`)
+  if (input.notas?.trim()) {
+    lines.push("")
+    lines.push(`📝 Notas: ${input.notas.trim()}`)
+  }
+  lines.push("")
+  lines.push("¡Gracias!")
+
+  return lines.join("\n")
+}

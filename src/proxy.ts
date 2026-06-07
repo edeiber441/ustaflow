@@ -82,7 +82,8 @@ export async function proxy(request: NextRequest) {
   const isPublic =
     isAuthPage ||
     pathname.startsWith("/auth") ||
-    pathname.startsWith("/reservar/")
+    pathname.startsWith("/reservar/") ||
+    pathname.startsWith("/catalogo/")
   const isAdminRoute = pathname.startsWith("/admin")
   const isSuperAdmin = user?.app_metadata?.is_admin === true
 

@@ -1,9 +1,9 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { Loader2 } from "lucide-react"
+import { ImageIcon, Loader2, Trash2, Upload } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -34,7 +34,9 @@ import {
 } from "@/components/ui/select"
 import {
   createProductoAction,
+  removeProductImageAction,
   updateProductoAction,
+  uploadProductImageAction,
   type ActionResult,
 } from "@/app/(dashboard)/inventory/actions"
 import {
@@ -42,6 +44,7 @@ import {
   productoSchema,
   type ProductoInput,
 } from "@/lib/validators/producto"
+import { validateProductImageFile } from "@/lib/validators/product-image"
 import type { InventarioCategoria, Producto } from "@/types/database"
 
 interface ProductFormDialogProps {
@@ -64,6 +67,16 @@ export function ProductFormDialog({
   const isEdit = Boolean(producto)
   const [isPending, startTransition] = useTransition()
   const [serverError, setServerError] = useState<string | null>(null)
+  // Imagen: estado local separado del form (la URL cambia asíncronamente
+  // cuando el Owner sube/quita la imagen, sin re-renderizar todo el form).
+  // En modo "nuevo" todavía no hay productId, así que `localImageUrl` se
+  // sincroniza con el form `imagen_url` después de crear.
+  const [localImageUrl, setLocalImageUrl] = useState<string | null>(
+    producto?.imagen_url ?? null,
+  )
+  const [isUploadingImage, setIsUploadingImage] = useState(false)
+  const [isRemovingImage, setIsRemovingImage] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const form = useForm<ProductoInput>({
     resolver: zodResolver(productoSchema),
@@ -75,6 +88,7 @@ export function ProductFormDialog({
       descripcion: producto?.descripcion ?? "",
       activo: producto ? (producto.activo ? "true" : "false") : "true",
       category_id: producto?.category_id ?? "",
+      imagen_url: producto?.imagen_url ?? "",
     },
   })
 
@@ -82,13 +96,24 @@ export function ProductFormDialog({
     if (!next) {
       form.reset()
       setServerError(null)
+      setLocalImageUrl(producto?.imagen_url ?? null)
     }
     onOpenChange(next)
   }
 
   const onSubmit = (data: ProductoInput) => {
     setServerError(null)
-    const normalized = normalizeProducto(data)
+    // Para "nuevo producto" la imagen subida en preview es la URL
+    // que tenemos en localImageUrl; para "editar" es la misma que ya
+    // está en data.imagen_url. Forzamos el valor del form a alinearse
+    // con el estado local en caso de que el usuario haya subido pero
+    // aún no haya hecho submit.
+    const finalImageUrl = localImageUrl ?? null
+    const merged: ProductoInput = {
+      ...data,
+      imagen_url: finalImageUrl ?? "",
+    }
+    const normalized = normalizeProducto(merged)
     const fd = new FormData()
     fd.append("nombre", normalized.nombre)
     fd.append("sku", normalized.sku ?? "")
@@ -99,6 +124,7 @@ export function ProductFormDialog({
     if (normalized.category_id) {
       fd.append("category_id", normalized.category_id)
     }
+    fd.append("imagen_url", normalized.imagen_url ?? "")
 
     startTransition(async () => {
       const result: ActionResult = isEdit
@@ -124,6 +150,63 @@ export function ProductFormDialog({
             }
           }
         }
+      }
+    })
+  }
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const validation = validateProductImageFile(file)
+    if (!validation.ok) {
+      toast.error(validation.error)
+      e.target.value = ""
+      return
+    }
+    if (!producto?.id) {
+      // En modo "nuevo" no podemos subir todavía: el path del bucket
+      // es `productos/<tenantId>/<productId>.<ext>` y productId sólo
+      // existe tras crear la fila. Pedimos al Owner crear el producto
+      // primero y luego reabrir el dialog para subir la imagen.
+      toast.info(
+        "Crea el producto primero y luego sube la imagen desde el dialog de edición.",
+      )
+      e.target.value = ""
+      return
+    }
+    const fd = new FormData()
+    fd.append("file", file)
+    setIsUploadingImage(true)
+    startTransition(async () => {
+      const result = await uploadProductImageAction(producto.id, fd)
+      setIsUploadingImage(false)
+      e.target.value = ""
+      if (result.ok && result.url) {
+        setLocalImageUrl(result.url)
+        toast.success(result.message ?? "Imagen subida.")
+      } else {
+        toast.error(result.message ?? "Error al subir la imagen.")
+      }
+    })
+  }
+
+  const handleRemoveImage = () => {
+    if (!producto?.id) {
+      // En modo "nuevo" no hay imagen subida, sólo limpiamos el
+      // estado local (no debería pasar porque el botón está oculto
+      // cuando localImageUrl es null, pero por si acaso).
+      setLocalImageUrl(null)
+      return
+    }
+    setIsRemovingImage(true)
+    startTransition(async () => {
+      const result = await removeProductImageAction(producto.id)
+      setIsRemovingImage(false)
+      if (result.ok) {
+        setLocalImageUrl(null)
+        toast.success(result.message ?? "Imagen eliminada.")
+      } else {
+        toast.error(result.message ?? "Error al eliminar la imagen.")
       }
     })
   }
@@ -298,6 +381,71 @@ export function ProductFormDialog({
                 </FormItem>
               )}
             />
+
+            {/* Imagen del producto (migración 028) */}
+            <div className="space-y-2 rounded-md border border-dashed bg-muted/30 p-3">
+              <p className="text-xs font-medium text-foreground">
+                Imagen del producto (opcional)
+              </p>
+              <p className="text-xs text-muted-foreground">
+                PNG, JPG o WebP. Máximo 5 MB. Se mostrará en el catálogo
+                público.
+              </p>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+                <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-surface-container-low">
+                  {localImageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={localImageUrl}
+                      alt="Imagen del producto"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <ImageIcon className="h-8 w-8 text-muted-foreground" />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isUploadingImage || isRemovingImage}
+                  >
+                    {isUploadingImage ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Upload className="h-4 w-4" />
+                    )}
+                    {localImageUrl ? "Cambiar imagen" : "Subir imagen"}
+                  </Button>
+                  {localImageUrl ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleRemoveImage}
+                      disabled={isUploadingImage || isRemovingImage}
+                      className="text-muted-foreground"
+                    >
+                      {isRemovingImage ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                      Quitar
+                    </Button>
+                  ) : null}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                </div>
+              </div>
+            </div>
 
             <FormField
               control={form.control}

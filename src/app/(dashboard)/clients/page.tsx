@@ -1,6 +1,6 @@
 import { PageHeader } from "@/components/shared/page-header"
 import { ClientsTable } from "@/components/clients/clients-table"
-import { requirePermission } from "@/lib/auth/roles"
+import { isOwner, requirePermission } from "@/lib/auth/roles"
 import { listClientes } from "./actions"
 
 interface PageProps {
@@ -11,7 +11,10 @@ export default async function ClientsPage({ searchParams }: PageProps) {
   await requirePermission("clientes")
   const sp = await searchParams
   const showArchived = sp.archived === "1"
-  const clientes = await listClientes({ includeArchived: showArchived })
+  const [clientes, canDelete] = await Promise.all([
+    listClientes({ includeArchived: showArchived }),
+    isOwner(),
+  ])
 
   return (
     <div className="space-y-6">
@@ -22,6 +25,7 @@ export default async function ClientsPage({ searchParams }: PageProps) {
       <ClientsTable
         initialClientes={clientes}
         showArchived={showArchived}
+        canDelete={canDelete}
       />
     </div>
   )

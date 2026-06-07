@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  MapPin,
   Pencil,
   Plus,
   Search,
@@ -30,7 +31,10 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { ClientFormDialog } from "@/components/clients/client-form-dialog"
-import { ArchiveClientButton } from "@/components/clients/delete-client-button"
+import {
+  ArchiveClientButton,
+  DeleteClientButton,
+} from "@/components/clients/delete-client-button"
 import {
   bulkArchiveClientesAction,
   bulkRestoreClientesAction,
@@ -43,6 +47,12 @@ import type { Cliente } from "@/types/database"
 interface ClientsTableProps {
   initialClientes: Cliente[]
   showArchived: boolean
+  /**
+   * Si true, el usuario actual es Owner/SuperAdmin. Habilita el botón
+   * "Borrar definitivamente" en filas archivadas. Gate de UI: la
+   * validación real está en el server (`permanentlyDeleteClienteAction`).
+   */
+  canDelete?: boolean
 }
 
 const csvColumns: CSVColumn<Cliente>[] = [
@@ -57,30 +67,71 @@ const csvColumns: CSVColumn<Cliente>[] = [
   { key: "created_at", header: "Creado" },
 ]
 
+// ============================================================================
+// Filtro de ciudad (pills clickables)
+// ============================================================================
+//
+// El usuario frecuentemente no recuerda el nombre del cliente pero sí
+// la ciudad donde vive o trabaja. Mostramos todas las ciudades
+// registradas como pills: un click y filtra. No typing, no dropdown.
+// ============================================================================
+
+const ALL_CITIES = "__all__"
+
 export function ClientsTable({
   initialClientes,
   showArchived,
+  canDelete = false,
 }: ClientsTableProps) {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
 
   const [query, setQuery] = useState("")
+  const [cityFilter, setCityFilter] = useState<string>(ALL_CITIES)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<Cliente | undefined>(undefined)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
 
-  // El padre pasa la lista filtrada por servidor. Aquí solo filtramos por query.
+  // Ciudades distintas presentes en los datos. Solo aparecen las que
+  // existen — evitamos listas de valores "vacíos".
+  const availableCities = useMemo(() => {
+    const set = new Set<string>()
+    for (const c of initialClientes) {
+      if (c.city && c.city.trim()) set.add(c.city.trim())
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "es"))
+  }, [initialClientes])
+
+  const hasActiveFilters = cityFilter !== ALL_CITIES
+
+  // El padre pasa la lista filtrada por servidor. Aquí filtramos por
+  // fuzzy search (query) Y por la ciudad seleccionada (pill). Ambos
+  // son aditivos.
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return initialClientes
-    return initialClientes.filter((c) =>
-      [c.nombre, c.email, c.telefono, c.notas]
-        .filter(Boolean)
-        .some((field) => field!.toLowerCase().includes(q))
-    )
-  }, [initialClientes, query])
+    const city = cityFilter.trim().toLowerCase()
+
+    if (!q && !hasActiveFilters) return initialClientes
+
+    return initialClientes.filter((c) => {
+      // Query: fuzzy match en los campos textuales principales.
+      if (q) {
+        const haystack = [c.nombre, c.email, c.telefono, c.notas]
+          .filter(Boolean)
+          .map((s) => s!.toLowerCase())
+        if (!haystack.some((s) => s.includes(q))) return false
+      }
+      // City pill: exact match case-insensitive.
+      if (city) {
+        if ((c.city ?? "").trim().toLowerCase() !== city) return false
+      }
+      return true
+    })
+  }, [initialClientes, query, cityFilter, hasActiveFilters])
+
+  const clearFilters = () => setCityFilter(ALL_CITIES)
 
   const filteredActive = useMemo(
     () => filtered.filter((c) => c.deleted_at === null),
@@ -204,7 +255,7 @@ export function ClientsTable({
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar clientes…"
+            placeholder="Buscar por nombre, email, teléfono, notas…"
             className="pl-9"
           />
         </div>
@@ -240,6 +291,61 @@ export function ClientsTable({
           </Button>
         </div>
       </div>
+
+      {/* Filtro de ciudad — pills clickables con todas las ciudades
+          registradas. Un click filtra. Sin typing, sin dropdown. */}
+      {availableCities.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <MapPin className="h-3.5 w-3.5" />
+            <span className="font-medium">Ciudad</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setCityFilter(ALL_CITIES)}
+            className={cn(
+              "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+              !hasActiveFilters
+                ? "border-brand-primary bg-brand-primary text-brand-on-primary"
+                : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+            )}
+            aria-pressed={!hasActiveFilters}
+          >
+            Todas
+          </button>
+          {availableCities.map((city) => {
+            const active = cityFilter === city
+            return (
+              <button
+                key={city}
+                type="button"
+                onClick={() => setCityFilter(city)}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                  active
+                    ? "border-brand-primary bg-brand-primary text-brand-on-primary"
+                    : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+                )}
+                aria-pressed={active}
+              >
+                {city}
+              </button>
+            )
+          })}
+          {hasActiveFilters ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={clearFilters}
+              className="ml-1 h-7 px-2 text-xs"
+            >
+              <X className="h-3 w-3" />
+              Limpiar
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="overflow-hidden rounded-lg border border-border bg-card">
         <Table>
@@ -301,6 +407,26 @@ export function ClientsTable({
                         </Button>
                       </>
                     )
+                  ) : hasActiveFilters ? (
+                    <>
+                      <p className="text-sm font-medium text-foreground">
+                        Ningún cliente coincide con los filtros activos
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Prueba ajustar el teléfono, documento, ciudad o
+                        selector de email.
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="mt-2"
+                        onClick={clearFilters}
+                      >
+                        <X className="mr-2 h-3.5 w-3.5" />
+                        Limpiar filtros
+                      </Button>
+                    </>
                   ) : (
                     <p className="text-sm font-medium text-foreground">
                       Ningún cliente coincide con tu búsqueda
@@ -364,6 +490,9 @@ export function ClientsTable({
                           nombre={c.nombre}
                           isArchived={isArchived}
                         />
+                        {isArchived && canDelete ? (
+                          <DeleteClientButton id={c.id} nombre={c.nombre} />
+                        ) : null}
                       </div>
                     </TableCell>
                   </TableRow>

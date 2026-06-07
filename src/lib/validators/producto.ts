@@ -39,6 +39,19 @@ export const productoSchema = z.object({
     .trim()
     .optional()
     .or(z.literal("")),
+  /**
+   * URL pública de la imagen en Supabase Storage. La subida se hace
+   * por separado (uploadProductImageAction) y este form sólo recibe
+   * el string final. Permitimos vacío para "sin imagen" y un string
+   * cualquiera para URL. Tope 600 chars (las signed URLs de Supabase
+   * suelen medir ~250-400).
+   */
+  imagen_url: z
+    .string()
+    .trim()
+    .max(600, "URL demasiado larga")
+    .optional()
+    .or(z.literal("")),
 })
 export type ProductoInput = z.infer<typeof productoSchema>
 
@@ -50,6 +63,7 @@ export function normalizeProducto(data: ProductoInput): {
   descripcion: string | null
   activo: boolean
   category_id: string | null
+  imagen_url: string | null
 } {
   return {
     nombre: data.nombre,
@@ -63,5 +77,7 @@ export function normalizeProducto(data: ProductoInput): {
       data.category_id && data.category_id.length > 0
         ? data.category_id
         : null,
+    imagen_url:
+      data.imagen_url && data.imagen_url.length > 0 ? data.imagen_url : null,
   }
 }

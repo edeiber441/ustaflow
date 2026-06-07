@@ -7,6 +7,7 @@ import { getBranding } from "@/lib/branding/server"
 import { ChangePasswordForm } from "@/components/settings/change-password-form"
 import { BookingSettingsForm } from "@/components/settings/booking-settings-form"
 import { BrandingForm } from "@/components/settings/branding-form"
+import { CatalogSettingsForm } from "@/components/settings/catalog-settings-form"
 import { DisplayNameForm } from "@/components/settings/display-name-form"
 import { FactusSettingsForm } from "@/components/settings/factus-settings-form"
 import { MyBookingLinkCard } from "@/components/settings/my-booking-link-card"
@@ -38,7 +39,7 @@ export default async function SettingsPage() {
 
   // Para el greeting del colaborador
   const supabase = await createClient()
-  const [myProfileResult, factusStateResult, bookingTokenResult] =
+  const [myProfileResult, factusStateResult, bookingTokenResult, catalogStateResult] =
     await Promise.all([
       supabase
         .from("profiles")
@@ -62,6 +63,14 @@ export default async function SettingsPage() {
         ? createAdminClient()
             .from("tenants")
             .select("public_booking_token, allow_double_booking")
+            .eq("id", tenant.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      // Catálogo público (migración 028): sólo el flag, no secretos.
+      isOwner && tenant
+        ? supabase
+            .from("tenants")
+            .select("catalogo_publico")
             .eq("id", tenant.id)
             .maybeSingle()
         : Promise.resolve({ data: null }),
@@ -89,6 +98,7 @@ export default async function SettingsPage() {
 
   const bookingToken = bookingTokenResult.data?.public_booking_token ?? null
   const allowDoubleBooking = bookingTokenResult.data?.allow_double_booking ?? false
+  const catalogoPublico = catalogStateResult.data?.catalogo_publico ?? false
 
   // Construye la URL absoluta del booking link usando el host del request.
   const h = await headers()
@@ -96,6 +106,12 @@ export default async function SettingsPage() {
   const proto = h.get("x-forwarded-proto") ?? "http"
   const origin = host ? `${proto}://${host}` : ""
   const bookingUrl = bookingToken ? `${origin}/reservar/${bookingToken}` : ""
+  // FIX: preferimos el slug legible (migración 028) y caemos al UUID si
+  // la columna aún no fue poblada (caso pre-migración). El catálogo
+  // público funciona con ambos.
+  const catalogoSegment =
+    tenant?.catalogo_slug?.trim() || tenant?.id || ""
+  const catalogoUrl = catalogoSegment ? `${origin}/catalogo/${catalogoSegment}` : ""
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -192,6 +208,27 @@ export default async function SettingsPage() {
                 allowDoubleBooking={allowDoubleBooking}
               />
             </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {/* Catálogo Virtual — sólo Owner / SuperAdmin (migración 028) */}
+      {isOwner && tenant ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Catálogo Virtual</CardTitle>
+            <CardDescription>
+              Comparte tu catálogo de productos con un enlace público. Los
+              clientes podrán pedirte por WhatsApp con un mensaje
+              pre-armado. Tú controlas cuándo se muestra.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <CatalogSettingsForm
+              initialEnabled={catalogoPublico}
+              catalogoUrl={catalogoUrl}
+              businessName={tenant.business_name ?? null}
+            />
           </CardContent>
         </Card>
       ) : null}

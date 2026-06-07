@@ -117,8 +117,9 @@ export async function updateClienteAction(
 }
 
 export async function deleteClienteAction(id: string): Promise<ActionResult> {
-  // Redirigido a `archiveClienteAction` para mantener compat con consumidores
-  // legacy. La UI nueva ya usa directamente `archiveClienteAction`.
+  // Legacy alias: mantenido para compat con consumidores antiguos
+  // (tests, scripts, integraciones). La UI usa `archiveClienteAction`
+  // (soft) o `permanentlyDeleteClienteAction` (hard, owner-only).
   return archiveClienteAction(id)
 }
 
@@ -180,6 +181,72 @@ export async function restoreClienteAction(
 
   revalidatePath("/clients")
   return { ok: true, message: "Cliente restaurado." }
+}
+
+/**
+ * Borra DEFINITIVAMENTE un cliente. Solo Owner/SuperAdmin.
+ *
+ * Política: solo se puede borrar un cliente que ya esté archivado
+ * (`deleted_at IS NOT NULL`). Esto fuerza al usuario a pasar por la
+ * etapa de "archivar" (reversible) antes de eliminar, dándose tiempo
+ * a arrepentirse.
+ *
+ * Consecuencias del hard delete:
+ *   - La fila de `clientes` desaparece para siempre.
+ *   - `facturas.cliente_id` y `citas.cliente_id` pasan a NULL por la
+ *     FK `ON DELETE SET NULL` (definida en 003_facturas.sql:25).
+ *   - El `cliente_nombre` denormalizado en `facturas` se preserva, así
+ *     que las facturas impresas y el historial de auditoría siguen
+ *     mostrando el nombre del cliente borrado.
+ *   - No se borra ninguna factura ni cita.
+ */
+export async function permanentlyDeleteClienteAction(
+  id: string
+): Promise<ActionResult> {
+  await requireOwner()
+  const session = await requirePermission("clientes")
+  const tenantId = session.tenantId
+  if (!tenantId) return { ok: false, message: "No se pudo determinar el tenant." }
+
+  const supabase = await createClient()
+
+  // 1. Verificamos que el cliente existe, pertenece al tenant y está
+  //    archivado. Si no, rechazamos antes de tocar nada.
+  const { data: cliente, error: fetchErr } = await supabase
+    .from("clientes")
+    .select("id, deleted_at, nombre")
+    .eq("id", id)
+    .eq("tenant_id", tenantId)
+    .maybeSingle()
+
+  if (fetchErr) return { ok: false, message: fetchErr.message }
+  if (!cliente) {
+    return { ok: false, message: "Cliente no encontrado." }
+  }
+  if (cliente.deleted_at === null) {
+    return {
+      ok: false,
+      message:
+        "Solo se pueden borrar definitivamente clientes archivados. Archívalo primero.",
+    }
+  }
+
+  // 2. Hard delete. Las FK se ocupan de nulificar referencias.
+  const { error: delErr } = await supabase
+    .from("clientes")
+    .delete()
+    .eq("id", id)
+    .eq("tenant_id", tenantId)
+
+  if (delErr) return { ok: false, message: delErr.message }
+
+  revalidatePath("/clients")
+  revalidatePath("/invoices")
+  revalidatePath("/calendar")
+  return {
+    ok: true,
+    message: `Cliente «${cliente.nombre}» eliminado definitivamente.`,
+  }
 }
 
 /**

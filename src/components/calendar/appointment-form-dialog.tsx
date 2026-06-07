@@ -178,6 +178,9 @@ export function AppointmentFormDialog({
     fd.append("estado", data.estado)
     if (data.titulo) fd.append("titulo", data.titulo)
     if (data.notas) fd.append("notas", data.notas)
+    // Mismo fix que el booking público: el server (UTC) no puede asumir
+    // la zona del navegador al construir el Date.
+    fd.append("tzOffsetMinutes", String(-new Date().getTimezoneOffset()))
 
     startTransition(async () => {
       const result: ActionResult = isEdit

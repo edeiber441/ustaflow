@@ -57,6 +57,28 @@ function addMinutesToHHMM(hhmm: string, minutes: number): string | null {
     .padStart(2, "0")}:${(wrapped % 60).toString().padStart(2, "0")}`
 }
 
+/**
+ * Combina `fecha` (YYYY-MM-DD) + `hora` (HH:MM) en un Date, interpretando
+ * la hora en la zona horaria del cliente. El server (Vercel = UTC) no puede
+ * usar `new Date("YYYY-MM-DDTHH:mm:00")` directamente porque JS lo asume
+ * UTC. El cliente manda `tzOffsetMinutes` con la convención ISO (negativo
+ * al OESTE de UTC, p.ej. -300 para Colombia). Si el cliente no lo manda
+ * (ej. prueba desde curl), caemos al offset del server (UTC).
+ */
+function combineLocalDateTime(
+  fecha: string,
+  hora: string,
+  formData: FormData,
+): Date {
+  const raw = formData.get("tzOffsetMinutes")
+  const total = raw == null ? 0 : Number(raw)
+  const sign = total >= 0 ? "+" : "-"
+  const abs = Math.abs(total)
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0")
+  const mm = String(abs % 60).padStart(2, "0")
+  return new Date(`${fecha}T${hora}:00${sign}${hh}:${mm}`)
+}
+
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -253,10 +275,16 @@ export async function publicBookingAction(
         parsed.data.horaInicio)
       : parsed.data.horaInicio
 
-  const fechaHoraInicio = new Date(
-    `${parsed.data.fecha}T${parsed.data.horaInicio}:00`,
+  const fechaHoraInicio = combineLocalDateTime(
+    parsed.data.fecha,
+    parsed.data.horaInicio,
+    formData,
   )
-  const fechaHoraFin = new Date(`${parsed.data.fecha}T${horaFin}:00`)
+  const fechaHoraFin = combineLocalDateTime(
+    parsed.data.fecha,
+    horaFin,
+    formData,
+  )
 
   const { data: createdCita, error: citaErr } = await admin
     .from("citas")

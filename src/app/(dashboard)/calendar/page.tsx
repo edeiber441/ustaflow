@@ -55,7 +55,6 @@ export default async function CalendarPage() {
         initialClientes={clientes}
         initialServicios={servicios}
         initialTrabajadores={trabajadores}
-        initialWeekStartISO={weekStart.toISOString()}
         bookingToken={bookingToken}
         bookingUrl={bookingUrl}
       />

@@ -1,7 +1,7 @@
 "use client"
 
 import { format } from "date-fns"
-import { Check, Scissors, User } from "lucide-react"
+import { ArrowDown, ArrowUp, Check, Scissors, User } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getCitaColor } from "@/lib/calendar/cita-color"
 import type { Cita } from "@/types/database"
@@ -10,6 +10,10 @@ interface AppointmentBlockProps {
   cita: Cita
   top: number
   height: number
+  /** La cita empieza antes del borde superior del grid visible. */
+  continuesAbove?: boolean
+  /** La cita termina después del borde inferior del grid visible. */
+  continuesBelow?: boolean
   clienteNombre?: string
   /** Nombre del colaborador asignado a la cita (resuelto en el padre). */
   trabajadorNombre?: string
@@ -33,6 +37,8 @@ export function AppointmentBlock({
   cita,
   top,
   height,
+  continuesAbove,
+  continuesBelow,
   clienteNombre,
   trabajadorNombre,
   servicioNombre,
@@ -73,11 +79,23 @@ export function AppointmentBlock({
       <div className="flex items-center justify-between gap-1">
         <span
           className={cn(
-            "font-mono font-medium tabular-nums leading-tight",
+            "flex items-center gap-0.5 font-mono font-medium tabular-nums leading-tight",
             compact ? "text-[10px]" : "text-[11px]"
           )}
         >
-          {time}
+          {continuesAbove ? (
+            <ArrowUp
+              className="h-2.5 w-2.5 shrink-0"
+              aria-label="La cita continúa antes del rango visible"
+            />
+          ) : null}
+          <span>{time}</span>
+          {continuesBelow ? (
+            <ArrowDown
+              className="h-2.5 w-2.5 shrink-0"
+              aria-label="La cita continúa después del rango visible"
+            />
+          ) : null}
         </span>
         <div className="flex items-center gap-1">
           {cita.estado === "completada" ? (

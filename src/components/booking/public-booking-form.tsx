@@ -156,6 +156,10 @@ export function PublicBookingForm({
     fd.append("horaInicio", data.horaInicio)
     if (data.horaFin) fd.append("horaFin", data.horaFin)
     if (data.notas) fd.append("notas", data.notas)
+    // El server (Vercel = UTC) interpreta `new Date("YYYY-MM-DDTHH:mm:00")`
+    // como hora UTC, lo que desfasa 5h en Colombia. Mandamos el offset del
+    // navegador para que el server construya la fecha con la zona correcta.
+    fd.append("tzOffsetMinutes", String(-new Date().getTimezoneOffset()))
 
     startTransition(async () => {
       const result: PublicBookingResult = await publicBookingAction(token, fd)

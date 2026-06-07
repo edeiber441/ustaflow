@@ -52,3 +52,22 @@ export function formatCOPDecimal(n: number): string {
   }
   return `$ ${formatNumberParts(safe, 2)}`
 }
+
+/**
+ * Trunca un texto a `max` caracteres SIN cortar palabras a la mitad.
+ * Si el texto es más largo, agrega "…" al final.
+ *
+ * Útil para descripciones de producto en la grilla del catálogo
+ * (queremos que se vean tarjetas uniformes aunque la descripción sea
+ * un párrafo entero).
+ */
+export function truncarTexto(texto: string, max: number): string {
+  const t = texto.trim()
+  if (t.length <= max) return t
+  // Recortamos al límite y luego al último espacio entero para no
+  // cortar palabras. Si no hay espacio, cortamos duro.
+  const slice = t.slice(0, max)
+  const lastSpace = slice.lastIndexOf(" ")
+  const base = lastSpace > max * 0.5 ? slice.slice(0, lastSpace) : slice
+  return `${base.trimEnd()}…`
+}

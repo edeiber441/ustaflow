@@ -70,6 +70,13 @@ export type Tenant = {
   factus_access_token: string | null
   factus_refresh_token: string | null
   factus_token_expires_at: string | null
+  // Catálogo público (migración 028). Si es true, la página
+  // `/catalogo/{slug}` muestra los productos activos y el Owner
+  // puede recibir pedidos por WhatsApp desde allí.
+  catalogo_publico: boolean
+  // Slug legible URL-safe derivado de `business_name` por trigger
+  // (migración 028). El catálogo se sirve en `/catalogo/{slug}`.
+  catalogo_slug: string | null
   created_at: string
   updated_at: string
 }
@@ -313,6 +320,10 @@ export type Producto = {
   activo: boolean
   /** Migración 010: categoría a la que pertenece el producto. */
   category_id: string | null
+  /** Migración 028: URL pública de la imagen del producto en
+   *  Supabase Storage bucket `productos/<tenantId>/...`. NULL = sin
+   *  imagen (la tarjeta mostrará un placeholder). */
+  imagen_url: string | null
   created_at: string
   updated_at: string
 }
